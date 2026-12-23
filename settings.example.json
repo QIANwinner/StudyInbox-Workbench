@@ -1,0 +1,17 @@
+{
+ "root": "C:\\Path\\To\\Your\\Obsidian_Vault",
+ "profile": "User 1",
+ "model": "Basic",
+ "fields": [
+  "Front",
+  "Back"
+ ],
+ "cloud": true,
+ "daily": 12,
+ "speech": true,
+ "practice": true,
+ "video": true,
+ "ai_model": "gemini-4-neon-medium",
+ "theme": "dark",
+ "version": 2
+}

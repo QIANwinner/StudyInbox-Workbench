@@ -1,0 +1,16 @@
+# Virtual environment & Python cache
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# User-specific configuration & runtime state (contains personal paths, cache, audio, logs)
+settings.json
+local-state/
+
+# Logs & temporary files
+*.log
+*.tmp
+*.part
+.DS_Store
+Thumbs.db
