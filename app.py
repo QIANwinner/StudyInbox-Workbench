@@ -1,11 +1,13 @@
-"""StudyInbox 2.0 Desktop Workbench (pywebview + Antigravity Gemini)."""
+"""StudyInbox Workbench Desktop App (pywebview + Modular AI Backends)."""
 import base64
 import ctypes
 import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -17,8 +19,12 @@ import webview
 from webview.dom import DOMEventHandler
 
 import courses
+import drills
 import enrich
+import notify
+import providers
 import study
+import web_ingest
 
 HOME = Path(__file__).resolve().parent
 UI_FILE = HOME / "ui" / "index.html"
@@ -28,12 +34,43 @@ DOC_EXTS = {".pdf", ".pptx", ".docx"}
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SUPPORTED_EXTS = study.EXT
 
-MODELS = [
+AGY_MODELS = [
     ("gemini-4-neon-medium", "Gemini Neon (Medium) · 推荐均衡"),
     ("gemini-4-neon-high", "Gemini Neon (High) · 深度解析"),
     ("gemini-4-neon-low", "Gemini Neon (Low) · 快速轻量"),
     ("gemini-4-carbon-medium", "Gemini Carbon (Medium)"),
     ("gemini-4-carbon-high", "Gemini Carbon (High)"),
+]
+
+STUDY_PRESETS = [
+    {
+        "id": "ee_en",
+        "label": "工科全英文考试",
+        "persona": "高校理工科学生，全英文考试，重视概念辨析、公式适用条件与推导关键步骤",
+        "card_lang": "en_exam",
+        "card_type": "basic",
+    },
+    {
+        "id": "cs_bi",
+        "label": "计算机 / AI 中英双语",
+        "persona": "计算机与人工智能方向学习者，关注算法原理、架构设计、关键英文术语与工程实战",
+        "card_lang": "bilingual",
+        "card_type": "basic",
+    },
+    {
+        "id": "paper_zh",
+        "label": "论文精读 / 中文复习",
+        "persona": "科研论文与中文课程学习者，重点提炼研究动机、核心方法、公式含义与实验结论",
+        "card_lang": "zh",
+        "card_type": "basic",
+    },
+    {
+        "id": "cloze_drill",
+        "label": "专业术语 Cloze 填空",
+        "persona": "高校专业课高效记忆者，重点掌握关键定义、核心公式项与高频易混术语",
+        "card_lang": "bilingual",
+        "card_type": "cloze",
+    },
 ]
 
 
@@ -61,7 +98,6 @@ def _fmt_size(n: int) -> str:
 
 
 def _set_win_dark_titlebar(window, dark: bool) -> None:
-    """Toggle Windows 10/11 native immersive dark title bar cleanly."""
     if os.name != "nt" or window is None:
         return
     try:
@@ -71,18 +107,29 @@ def _set_win_dark_titlebar(window, dark: bool) -> None:
         handle = int(native.Handle.ToInt64())
         val = ctypes.c_int(1 if dark else 0)
         dwmapi = ctypes.windll.dwmapi
-        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 20H1+ / Win11), 19 = older Win10 fallback
         if dwmapi.DwmSetWindowAttribute(handle, 20, ctypes.byref(val), ctypes.sizeof(val)) != 0:
             dwmapi.DwmSetWindowAttribute(handle, 19, ctypes.byref(val), ctypes.sizeof(val))
     except Exception:
         pass
 
 
+def _find_anki_exe() -> Path | None:
+    candidates = [
+        Path(r"C:\Program Files\Anki\Anki.exe"),
+        Path(r"C:\Program Files (x86)\Anki\Anki.exe"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Anki" / "anki.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Anki" / "Anki.exe",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    w = shutil.which("anki") or shutil.which("anki.exe")
+    return Path(w) if w else None
+
+
 def _is_watcher_running() -> bool:
     lock_path = study.DB / "watch.lock"
-    if not lock_path.exists():
-        return False
-    if os.name != "nt":
+    if not lock_path.exists() or os.name != "nt":
         return False
     import msvcrt
 
@@ -148,12 +195,13 @@ def _runtime_env() -> dict[str, str]:
 
 
 class Api:
-    """Exposed to pywebview JS. IMPORTANT: keep all internal attributes prefixed with '_'."""
+    """Exposed to pywebview JS. Keep all internal attributes prefixed with '_'."""
 
     def __init__(self):
         self._window = None
         self._lock = threading.Lock()
         self._agy_cache = {"text": "", "ts": 0.0}
+        self._quitting = False
 
     def _set_window(self, window):
         self._window = window
@@ -178,9 +226,32 @@ class Api:
     def _vault_name(self, cfg: dict) -> str:
         return Path(cfg["root"]).name
 
+    def _vault_categories(self, cfg: dict) -> list[str]:
+        cats = ["默认"]
+        root = Path(cfg["root"])
+        skip = {"AI收件夹", "AI学习笔记", "copilot", "templates", "attachments"}
+        if root.is_dir():
+            for p in sorted(root.iterdir()):
+                if p.is_dir() and not p.name.startswith(".") and p.name not in skip:
+                    cats.append(p.name)
+        for extra in cfg.get("categories", []) or []:
+            if extra and extra not in cats:
+                cats.append(extra)
+        return cats[:30]
+
+    def _record_category(self, keys: list[str], category: str) -> None:
+        cat = (category or "").strip()
+        if not cat or cat == "默认":
+            return
+        cat_file = study.DB / "categories.json"
+        mp = study.get(cat_file) if cat_file.is_file() else {}
+        for k in keys:
+            if k:
+                mp[k] = cat
+        study.put(cat_file, mp)
+
     def _anki_status(self, cfg: dict) -> dict:
         try:
-            import socket
             with socket.create_connection(("127.0.0.1", 8765), timeout=0.08):
                 pass
             from urllib.request import ProxyHandler, Request, build_opener
@@ -233,8 +304,8 @@ class Api:
                     continue
                 if parts:
                     last = parts[-1]
-                    deck_leaf = last["deck"].split("::")[-1]
-                    dest = notes_root / deck_leaf
+                    deck_parts = [p for p in last["deck"].split("::")[1:] if p]
+                    dest = notes_root / Path(*deck_parts) if deck_parts else notes_root
                     md_files = sorted(dest.glob("*.md")) if dest.is_dir() else []
                     cv_files = sorted(dest.glob("*.canvas")) if dest.is_dir() else []
                     cards_total = sum(len(d.get("cards", [])) for d in parts)
@@ -242,14 +313,20 @@ class Api:
                     all_synced = all(d.get("sync", False) for d in parts)
                     status = "done" if (finished and all_synced) else ("syncing" if finished else "processing")
                     src_url = last.get("source", "")
+                    mode = last.get("mode", "文档")
                     if "youtu" in src_url:
                         kind = "youtube"
                     elif "bilibili" in src_url or "b23.tv" in src_url:
                         kind = "bilibili"
-                    elif last.get("mode"):
+                    elif mode == "arXiv论文" or "arxiv.org" in src_url:
+                        kind = "arxiv"
+                    elif mode == "网页文章":
+                        kind = "web"
+                    elif mode and mode != "文档":
                         kind = "media"
                     else:
                         kind = _file_kind(Path(last.get("filename", "")).suffix)
+                    cat = last.get("category") or (deck_parts[0] if len(deck_parts) >= 2 else "")
                     md_rel = str(md_files[0].relative_to(root_path)).replace("\\", "/") if md_files else ""
                     cv_rel = str(cv_files[0].relative_to(root_path)).replace("\\", "/") if cv_files else ""
                     items.append(
@@ -258,7 +335,8 @@ class Api:
                             "title": last.get("title") or last.get("filename", directory.name),
                             "filename": last.get("filename", ""),
                             "kind": kind,
-                            "mode": last.get("mode", "文档"),
+                            "mode": mode,
+                            "category": cat,
                             "status": status,
                             "end": last.get("end", 0),
                             "total": last.get("total", 0),
@@ -281,6 +359,7 @@ class Api:
                             "filename": directory.name[:12],
                             "kind": "processing",
                             "mode": "AI 处理中",
+                            "category": "",
                             "status": "processing",
                             "end": 0,
                             "total": 0,
@@ -307,11 +386,18 @@ class Api:
                 state_label = "unsupported"
                 if supported:
                     if ext in courses.LINKS:
-                        urls = courses.urls(p)
-                        if not urls:
+                        raw_txt = p.read_bytes().decode(
+                            "utf-16" if p.read_bytes().startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
+                            errors="replace",
+                        )
+                        entries = web_ingest.extract_all_links(raw_txt)
+                        if not entries:
                             state_label = "empty_links"
                         else:
-                            dirs = [study.DB / study.stamp("course:" + u) for u in urls]
+                            dirs = [
+                                study.DB / study.stamp(("course:" if k in ("youtube", "bilibili") else k + ":") + u)
+                                for k, u in entries
+                            ]
                             if all((d / "finished").exists() for d in dirs):
                                 state_label = "done"
                             elif any(d.is_dir() for d in dirs):
@@ -373,10 +459,14 @@ class Api:
         cfg = self._config()
         today_log = study.DB / (str(datetime.date.today()) + ".usage")
         used = study.get(today_log) if today_log.exists() else 0
-        items, inbox_files, drills = self._scan_items(cfg)
+        items, inbox_files, drills_info = self._scan_items(cfg)
         last_log = ""
         if WATCHER_LOG.is_file():
-            lines = [ln.strip() for ln in WATCHER_LOG.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip() and not ln.startswith("---")]
+            lines = [
+                ln.strip()
+                for ln in WATCHER_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+                if ln.strip() and not ln.startswith("---")
+            ]
             if lines:
                 last_log = lines[-1]
         watcher_on = _is_watcher_running()
@@ -393,11 +483,17 @@ class Api:
                     live_prog = lp
             except Exception:
                 pass
+        safe_cfg = dict(cfg)
+        if safe_cfg.get("api_key"):
+            safe_cfg["has_api_key"] = True
         return {
             "ok": True,
-            "config": cfg,
+            "config": safe_cfg,
             "theme": cfg.get("theme", "dark"),
-            "models": [{"id": m[0], "label": m[1]} for m in MODELS],
+            "providers": [{"id": p[0], "label": p[1]} for p in providers.PROVIDERS],
+            "models": [{"id": m[0], "label": m[1]} for m in AGY_MODELS],
+            "presets": STUDY_PRESETS,
+            "categories": self._vault_categories(cfg),
             "tts_engines": [
                 {"id": "edge", "label": "Edge 神经语音（自然真人 · 免 Key · 断网自动降级）"},
                 {"id": "sapi", "label": "Windows 本地离线 SAPI（完全离线）"},
@@ -410,7 +506,7 @@ class Api:
             "usage": {"used": used, "limit": cfg.get("daily", 12)},
             "items": items,
             "inbox_files": inbox_files,
-            "drills": drills,
+            "drills": drills_info,
             "inbox_dir": str(self._inbox_dir(cfg)),
             "notes_dir": str(self._notes_dir(cfg)),
         }
@@ -423,7 +519,7 @@ class Api:
         _set_win_dark_titlebar(self._window, theme == "dark")
         return {"ok": True, "theme": theme}
 
-    def pick_files(self) -> dict:
+    def pick_files(self, category: str = "") -> dict:
         if not self._window:
             return {"ok": False, "error": "窗口未就绪"}
         file_types = (
@@ -437,10 +533,11 @@ class Api:
         )
         if not result:
             return {"ok": True, "cancelled": True, "added": [], "skipped": [], "rejected": []}
-        return self.import_paths(list(result))
+        return self.import_paths(list(result), category=category)
 
-    def import_paths(self, paths: list[str]) -> dict:
+    def import_paths(self, paths: list[str], category: str = "") -> dict:
         cfg = self._config()
+        cat = category or cfg.get("active_category", "")
         inbox = self._inbox_dir(cfg)
         added = []
         skipped = []
@@ -454,6 +551,7 @@ class Api:
                 except OSError:
                     pass
 
+        new_keys = []
         for raw in paths:
             if not raw:
                 continue
@@ -493,7 +591,11 @@ class Api:
             tmp.replace(dest)
             if file_hash:
                 existing_hashes[file_hash] = dest.name
+                new_keys.append(file_hash)
             added.append({"name": dest.name, "size": _fmt_size(dest.stat().st_size), "kind": _file_kind(ext)})
+
+        if new_keys and cat and cat != "默认":
+            self._record_category(new_keys, cat)
 
         auto_started = False
         if added and not _is_watcher_running():
@@ -509,13 +611,14 @@ class Api:
         }
 
     def parse_links(self, text: str) -> dict:
-        urls = courses.links_in(text or "")
+        entries = web_ingest.extract_all_links(text or "")
+        labels = {"youtube": "YouTube", "bilibili": "B站", "arxiv": "arXiv论文", "web": "网页文章"}
         parsed = []
-        for u in urls:
-            platform = "YouTube" if "youtu" in u else "B站"
-            ident = study.stamp("course:" + u)
+        for kind, u in entries:
+            prefix = "course:" if kind in ("youtube", "bilibili") else (kind + ":")
+            ident = study.stamp(prefix + u)
             done = (study.DB / ident / "finished").exists()
-            parsed.append({"url": u, "platform": platform, "done": done})
+            parsed.append({"url": u, "kind": kind, "platform": labels.get(kind, kind), "done": done})
         return {"ok": True, "links": parsed, "bili_base": courses.bilibili_base(text or "")}
 
     def inspect_bilibili_parts(self, text: str) -> dict:
@@ -532,25 +635,21 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def preview_tts(self, engine: str = "edge", voice: str = "en-US-JennyNeural") -> dict:
-        try:
-            sample = "Study Inbox. Voltage equals current times resistance."
-            p = enrich.speak(sample, study.DB / "voice-cache", engine=engine or "edge", voice=voice or "en-US-JennyNeural")
-            if not p or not p.is_file():
-                return {"ok": False, "error": "未能生成试听音频"}
-            actual = "edge" if p.name.startswith("si_en_edge_") else "sapi"
-            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-            return {"ok": True, "audio_uri": "data:audio/mpeg;base64," + b64, "actual_engine": actual, "filename": p.name}
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-
-    def submit_links(self, text: str) -> dict:
+    def submit_links(self, text: str, category: str = "") -> dict:
         cfg = self._config()
-        if not cfg.get("video", True):
-            return {"ok": False, "error": "你当前在设置中关闭了「视频课程」开关，请先开启后再投放。"}
-        urls = courses.links_in(text or "")
-        if not urls:
-            return {"ok": False, "error": "未识别到有效的 B站或 YouTube 单条视频链接。"}
+        cat = category or cfg.get("active_category", "")
+        entries = web_ingest.extract_all_links(text or "")
+        if not entries:
+            return {"ok": False, "error": "未识别到有效的 B站、YouTube、arXiv 或公开网页文章链接。"}
+        urls = [u for _, u in entries]
+        has_video = any(k in ("youtube", "bilibili") for k, _ in entries)
+        if has_video and not cfg.get("video", True):
+            return {"ok": False, "error": "你当前在设置中关闭了「视频课程」开关，请先开启后再投放视频链接。"}
+
+        if cat and cat != "默认":
+            keys = [study.stamp(("course:" if k in ("youtube", "bilibili") else k + ":") + u) for k, u in entries]
+            self._record_category(keys + urls, cat)
+
         inbox = self._inbox_dir(cfg)
         body = "\n".join(urls) + "\n"
         filename = inbox / ("课程-" + hashlib.sha256(body.encode()).hexdigest()[:16] + ".links")
@@ -570,6 +669,29 @@ class Api:
             "auto_started": auto_started,
         }
 
+    def preview_tts(self, engine: str = "edge", voice: str = "en-US-JennyNeural", text: str = "") -> dict:
+        try:
+            sample = (text or "Study Inbox. Voltage equals current times resistance.").strip()
+            p = enrich.speak(sample, study.DB / "voice-cache", engine=engine or "edge", voice=voice or "en-US-JennyNeural")
+            if not p or not p.is_file():
+                return {"ok": False, "error": "未能生成试听音频"}
+            actual = "edge" if p.name.startswith("si_en_edge_") else "sapi"
+            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+            return {"ok": True, "audio_uri": "data:audio/mpeg;base64," + b64, "actual_engine": actual, "filename": p.name}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def test_provider(self, patch: dict) -> dict:
+        try:
+            cfg = dict(self._config())
+            for k in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url"):
+                if k in patch:
+                    cfg[k] = patch[k]
+            msg = providers.check_account(cfg, agy_resolver=study.agy)
+            return {"ok": True, "message": msg}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def save_settings(self, patch: dict, restart_if_running: bool = True) -> dict:
         cfg = self._config()
         if "daily" in patch:
@@ -577,23 +699,20 @@ class Api:
             if daily < 0:
                 return {"ok": False, "error": "每日请求上限不能为负数"}
             cfg["daily"] = daily
-        if "ai_model" in patch and str(patch["ai_model"]).strip():
-            cfg["ai_model"] = str(patch["ai_model"]).strip()
-        if "tts_engine" in patch and patch["tts_engine"] in ("edge", "sapi"):
-            cfg["tts_engine"] = patch["tts_engine"]
-        if "tts_voice" in patch and str(patch["tts_voice"]).strip():
-            cfg["tts_voice"] = str(patch["tts_voice"]).strip()
+        for s_key in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url", "persona", "card_lang", "card_type", "tts_engine", "tts_voice", "active_category"):
+            if s_key in patch:
+                cfg[s_key] = str(patch[s_key]).strip()
         if "theme" in patch and patch["theme"] in ("dark", "light"):
             cfg["theme"] = patch["theme"]
             _set_win_dark_titlebar(self._window, cfg["theme"] == "dark")
-        for key in ("speech", "speech_english_only", "practice", "video", "cloud"):
-            if key in patch:
-                cfg[key] = bool(patch[key])
+        for b_key in ("speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
+            if b_key in patch:
+                cfg[b_key] = bool(patch[b_key])
         study.put(study.CONFIG, cfg)
         restarted = False
         if restart_if_running and _is_watcher_running():
             self.stop_watcher()
-            time.sleep(0.6)
+            time.sleep(0.5)
             restarted = bool(self.start_watcher().get("ok"))
         return {"ok": True, "config": cfg, "restarted": restarted}
 
@@ -646,11 +765,11 @@ class Api:
         return self.start_watcher()
 
     def start_anki(self) -> dict:
-        exe = Path(r"C:\Program Files\Anki\Anki.exe")
-        if not exe.is_file():
-            return {"ok": False, "error": "未在默认路径找到 Anki.exe"}
+        exe = _find_anki_exe()
+        if not exe:
+            return {"ok": False, "error": "未在常见安装目录找到 Anki.exe，请手动打开桌面 Anki。"}
         subprocess.Popen(["explorer.exe", str(exe)])
-        return {"ok": True}
+        return {"ok": True, "path": str(exe)}
 
     def sync_anki(self) -> dict:
         try:
@@ -661,7 +780,145 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def scan_drills_now(self) -> dict:
+        try:
+            cfg = self._config()
+            if not cfg.get("practice", True):
+                return {"ok": False, "error": "错题强化开关已关闭，请先在「设置」中开启。"}
+            res = drills.refresh(study, cfg) or {}
+            study.dashboard(cfg)
+            det = res.get("detected", 0)
+            gen = res.get("generated", 0)
+            if gen > 0:
+                msg = f"扫描完成：捕获 {det} 条重来记录，已新生成 {gen} 张强化练习卡并同步！"
+            elif det > 0:
+                msg = f"扫描完成：近 7 天有 {det} 条重来记录，均已在 7 天冷却期内处理过。"
+            else:
+                msg = "扫描完成：近 7 天暂无新的 StudyInbox「重来」错题记录。"
+            return {"ok": True, "message": msg, **res}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def get_weak_stats(self) -> dict:
+        """Aggregate 30-day Again (ease=1) review counts across StudyInbox cards."""
+        try:
+            with socket.create_connection(("127.0.0.1", 8765), timeout=0.08):
+                pass
+            ids = study.api("findCards", query="tag:StudyInbox -tag:SI_Drill -is:suspended rated:30:1")
+            if not ids:
+                return {"ok": True, "connected": True, "total_again": 0, "weak_cards": 0, "by_deck": [], "top_cards": []}
+            now = int(time.time() * 1000)
+            cutoff = now - 30 * 86400000
+            cards_info = study.api("cardsInfo", cards=ids[:200])
+            reviews = study.api("getReviewsOfCards", cards=ids[:200])
+            by_deck = {}
+            top_cards = []
+            total_again = 0
+            for ci in cards_info:
+                cid = ci["cardId"]
+                revs = reviews.get(str(cid), reviews.get(cid, []))
+                cnt = sum(1 for r in revs if int(r.get("ease", 0)) == 1 and int(r.get("id", 0)) >= cutoff)
+                if cnt <= 0:
+                    continue
+                total_again += cnt
+                deck = ci.get("deckName", "AI学习").replace("AI学习::", "")
+                by_deck[deck] = by_deck.get(deck, 0) + cnt
+                q_raw = next(iter(ci.get("fields", {}).values()), {}).get("value", "")
+                q_clean = re.sub(r"\[sound:[^\]]+\]|<[^>]+>", " ", q_raw)
+                q_clean = " ".join(q_clean.split())[:100]
+                top_cards.append({"question": q_clean, "deck": deck, "again_count": cnt})
+            deck_list = [{"deck": k, "count": v} for k, v in sorted(by_deck.items(), key=lambda x: x[1], reverse=True)[:8]]
+            top_cards.sort(key=lambda x: x["again_count"], reverse=True)
+            return {
+                "ok": True,
+                "connected": True,
+                "total_again": total_again,
+                "weak_cards": len(top_cards),
+                "by_deck": deck_list,
+                "top_cards": top_cards[:6],
+            }
+        except Exception:
+            return {"ok": True, "connected": False, "total_again": 0, "weak_cards": 0, "by_deck": [], "top_cards": []}
+
+    def get_item_cards(self, item_id: str) -> dict:
+        if not item_id or "/" in item_id or "\\" in item_id or ".." in item_id:
+            return {"ok": False, "error": "无效的项目标识"}
+        sdir = study.DB / item_id
+        if not sdir.is_dir() or not self._safe_within(sdir, study.DB):
+            return {"ok": False, "error": "找不到项目缓存"}
+        cards = []
+        title = ""
+        for bf in sorted(sdir.glob("[0-9]*.json")):
+            d = study.get(bf)
+            title = title or d.get("title", "")
+            done_set = set(d.get("done", []))
+            for idx, cd in enumerate(d.get("cards", [])):
+                cards.append(
+                    {
+                        "batch": bf.name,
+                        "index": idx,
+                        "page": cd.get("page", 1),
+                        "location": study.location(d, cd.get("page", 1)),
+                        "question": cd.get("question", ""),
+                        "answer": cd.get("answer", ""),
+                        "reason": cd.get("reason", ""),
+                        "spoken_question": cd.get("spoken_question", ""),
+                        "spoken_answer": cd.get("spoken_answer", ""),
+                        "synced": idx in done_set,
+                        "tag": study.tag_for(bf, cd),
+                    }
+                )
+        return {"ok": True, "item_id": item_id, "title": title, "cards": cards}
+
+    def delete_single_card(self, item_id: str, batch_name: str, card_index: int) -> dict:
+        cfg = self._config()
+        if not item_id or not batch_name or ".." in item_id or ".." in batch_name:
+            return {"ok": False, "error": "参数无效"}
+        bf = study.DB / item_id / batch_name
+        if not bf.is_file() or not self._safe_within(bf, study.DB):
+            return {"ok": False, "error": "找不到对应批次文件"}
+        try:
+            study.check(cfg)
+        except Exception as e:
+            return {"ok": False, "error": f"请先打开 Anki（用户 {cfg.get('profile')}）以同步删除单卡：{e}"}
+
+        d = study.get(bf)
+        cards = d.get("cards", [])
+        idx = int(card_index)
+        if idx < 0 or idx >= len(cards):
+            return {"ok": False, "error": "卡片索引越界"}
+        cd = cards[idx]
+        tag = study.tag_for(bf, cd)
+        nids = study.api("findNotes", query=f"tag:{tag}")
+        if nids:
+            study.api("deleteNotes", notes=nids)
+        synced = False
+        try:
+            study.check(cfg)
+            study.api("sync")
+            synced = True
+        except Exception:
+            pass
+        cards.pop(idx)
+        new_done = []
+        for j in d.get("done", []):
+            if j < idx:
+                new_done.append(j)
+            elif j > idx:
+                new_done.append(j - 1)
+        d["cards"] = cards
+        d["done"] = new_done
+        study.put(bf, d)
+        try:
+            study.dashboard(cfg)
+        except Exception:
+            pass
+        return {"ok": True, "deleted_anki": len(nids), "ankiweb_synced": synced, "remaining": len(cards)}
+
     def check_agy_usage(self, force: bool = False) -> dict:
+        cfg = self._config()
+        if (cfg.get("ai_provider") or "agy").lower() != "agy":
+            return self.test_provider({})
         now = time.time()
         if not force and self._agy_cache["text"] and now - self._agy_cache["ts"] < 60:
             return {"ok": True, "lines": self._agy_cache["text"]}
@@ -686,12 +943,21 @@ class Api:
         watcher_text = ""
         if WATCHER_LOG.is_file():
             raw = WATCHER_LOG.read_text(encoding="utf-8", errors="replace")
-            watcher_text = "\n".join(raw.splitlines()[-120:])
+            watcher_text = "\n".join(raw.splitlines()[-150:])
         ai_err = ""
         err_file = study.DB / "last_ai_error.log"
         if err_file.is_file():
             ai_err = err_file.read_text(encoding="utf-8", errors="replace")[-3000:]
         return {"ok": True, "watcher_log": watcher_text, "ai_error": ai_err}
+
+    def clear_logs(self) -> dict:
+        try:
+            if WATCHER_LOG.is_file():
+                WATCHER_LOG.write_text("", encoding="utf-8")
+            (study.DB / "last_ai_error.log").unlink(missing_ok=True)
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def open_folder(self, which: str) -> dict:
         cfg = self._config()
@@ -729,23 +995,27 @@ class Api:
             return False
 
     def _remove_inbox_source(self, cfg: dict, item_id: str, filename: str, source_url: str) -> list[str]:
-        """Remove the matching source file or URL line from AI收件夹 first so watcher won't re-process it."""
         inbox = self._inbox_dir(cfg)
         removed = []
         if not inbox.is_dir():
             return removed
         if source_url:
-            canon = courses.canonical(source_url) or source_url
+            _, canon = web_ingest.classify_url(source_url)
+            canon = canon or source_url
             for p in list(inbox.iterdir()):
                 if not p.is_file() or p.suffix.lower() not in courses.LINKS:
                     continue
-                urls = courses.urls(p)
+                raw_txt = p.read_bytes().decode(
+                    "utf-16" if p.read_bytes().startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
+                    errors="replace",
+                )
+                urls = [u for _, u in web_ingest.extract_all_links(raw_txt)]
                 if canon not in urls:
                     continue
                 remain = [u for u in urls if u != canon]
                 if remain:
                     p.write_text("\n".join(remain) + "\n", encoding="utf-8")
-                    removed.append(f"已从 {p.name} 移除课程链接")
+                    removed.append(f"已从 {p.name} 移除链接")
                 else:
                     p.unlink(missing_ok=True)
                     removed.append(p.name)
@@ -776,7 +1046,8 @@ class Api:
 
         decks_to_delete = set()
         note_tags = set()
-        deck_leaves = set()
+        note_rel_paths = set()
+        leaf_names = set()
         filename = ""
         source_url = ""
         for idx_file in sorted(state_dir.glob("[0-9]*.json")):
@@ -786,9 +1057,12 @@ class Api:
             deck = d.get("deck", "")
             if deck.startswith("AI学习::"):
                 decks_to_delete.add(deck)
-                leaf = deck.split("::", 1)[1]
-                deck_leaves.add(leaf)
-                decks_to_delete.add("AI错题强化::" + leaf)
+                parts = [p for p in deck.split("::")[1:] if p]
+                if parts:
+                    note_rel_paths.add(Path(*parts))
+                    leaf = parts[-1]
+                    leaf_names.add(leaf)
+                    decks_to_delete.add("AI错题强化::" + leaf)
             for cd in d.get("cards", []):
                 note_tags.add(study.tag_for(idx_file, cd))
 
@@ -801,7 +1075,7 @@ class Api:
                 except Exception:
                     continue
                 bdeck = bd.get("deck", "")
-                if bd.get("base_tag") in note_tags or any(bdeck == "AI错题强化::" + lf for lf in deck_leaves):
+                if bd.get("base_tag") in note_tags or any(bdeck == "AI错题强化::" + lf for lf in leaf_names):
                     linked_practice_dirs.append((bf.parent, bd))
                     if bdeck.startswith("AI错题强化::"):
                         decks_to_delete.add(bdeck)
@@ -836,11 +1110,11 @@ class Api:
 
         notes_root = self._notes_dir(cfg)
         removed_obsidian = []
-        for leaf in deck_leaves:
-            dest = notes_root / leaf
+        for rel in note_rel_paths:
+            dest = notes_root / rel
             if dest.is_dir() and self._safe_within(dest, notes_root):
                 shutil.rmtree(dest, ignore_errors=True)
-                removed_obsidian.append(leaf)
+                removed_obsidian.append(str(rel).replace("\\", "/"))
         drill_notes_dir = notes_root / "错题强化"
         for pdir, _ in linked_practice_dirs:
             md = drill_notes_dir / (pdir.name + ".md")
@@ -869,7 +1143,6 @@ class Api:
         }
 
     def delete_item(self, item_id: str) -> dict:
-        """Delete a single StudyInbox project across AI收件夹, Anki + AnkiWeb, Obsidian, and local-state."""
         cfg = self._config()
         try:
             study.check(cfg)
@@ -878,7 +1151,6 @@ class Api:
         return self._delete_item_core(cfg, item_id, do_sync=True, do_dashboard=True)
 
     def delete_items(self, item_ids: list[str]) -> dict:
-        """Batch-delete multiple StudyInbox projects and perform one AnkiWeb sync at the end."""
         cfg = self._config()
         ids = [i for i in dict.fromkeys(item_ids or []) if i]
         if not ids:
@@ -977,15 +1249,9 @@ class Api:
             except Exception:
                 pass
 
-        return {
-            "ok": True,
-            "deleted_notes": len(nids),
-            "ankiweb_synced": ankiweb_synced,
-            "sync_error": sync_error,
-        }
+        return {"ok": True, "deleted_notes": len(nids), "ankiweb_synced": ankiweb_synced, "sync_error": sync_error}
 
     def delete_drill(self, drill_id: str) -> dict:
-        """Delete a single mistake-drill record from Anki + AnkiWeb, Obsidian, and local-state."""
         cfg = self._config()
         try:
             study.check(cfg)
@@ -994,7 +1260,6 @@ class Api:
         return self._delete_drill_core(cfg, drill_id, do_sync=True, do_dashboard=True)
 
     def delete_drills(self, drill_ids: list[str]) -> dict:
-        """Batch-delete multiple mistake-drill records and sync AnkiWeb once."""
         cfg = self._config()
         ids = [i for i in dict.fromkeys(drill_ids or []) if i]
         if not ids:
@@ -1040,7 +1305,6 @@ class Api:
         }
 
     def delete_inbox_file(self, filename: str) -> dict:
-        """Remove a raw file from AI收件夹 (useful for queued/unsupported/unwanted inbox files)."""
         cfg = self._config()
         if not filename or "/" in filename or "\\" in filename or ".." in filename:
             return {"ok": False, "error": "无效的文件名"}
@@ -1052,7 +1316,6 @@ class Api:
         return {"ok": True, "filename": filename}
 
     def delete_inbox_files(self, filenames: list[str]) -> dict:
-        """Batch-remove multiple raw files from AI收件夹."""
         names = [n for n in dict.fromkeys(filenames or []) if n]
         if not names:
             return {"ok": False, "error": "请先勾选要移除的文件"}
@@ -1083,7 +1346,12 @@ def _bind_drag_drop(window, api: Api):
         if not paths:
             window.evaluate_js("window.__onNativeDropCancel && window.__onNativeDropCancel()")
             return
-        res = api.import_paths(paths)
+        cat = ""
+        try:
+            cat = window.evaluate_js("document.getElementById('feedCategory')?.value || ''") or ""
+        except Exception:
+            pass
+        res = api.import_paths(paths, category=cat)
         payload = json.dumps(res, ensure_ascii=False)
         window.evaluate_js(f"window.__onNativeDropResult && window.__onNativeDropResult({payload})")
 
@@ -1094,6 +1362,9 @@ def _bind_drag_drop(window, api: Api):
 
 def main():
     os.environ["PYTHONUTF8"] = "1"
+    if not notify.acquire_single_instance("StudyInbox 工作台"):
+        return
+
     api = Api()
     theme = "dark"
     try:
@@ -1106,20 +1377,58 @@ def main():
         title="StudyInbox 工作台 · AI 学习收件夹",
         url=str(UI_FILE),
         js_api=api,
-        width=1140,
-        height=760,
-        min_size=(900, 620),
+        width=1180,
+        height=780,
+        min_size=(920, 640),
         background_color=bg,
         text_select=True,
     )
     api._set_window(window)
 
+    def show_window():
+        try:
+            window.show()
+            notify._focus_existing_window("StudyInbox 工作台")
+        except Exception:
+            pass
+
+    def quit_app():
+        api._quitting = True
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    tray = notify.TrayController(
+        on_show=show_window,
+        on_scan_drills=lambda: threading.Thread(target=api.scan_drills_now, daemon=True).start(),
+        on_open_inbox=lambda: api.open_folder("inbox"),
+        on_quit=quit_app,
+    )
+    tray_ready = tray.start()
+
+    def on_closing():
+        if api._quitting or not tray_ready:
+            tray.stop()
+            return True
+        try:
+            if api._config().get("minimize_to_tray", False):
+                window.hide()
+                notify.send_toast("StudyInbox 已最小化到托盘", "右键右下角托盘图标可随时恢复或退出。")
+                return False
+        except Exception:
+            pass
+        tray.stop()
+        return True
+
     def on_loaded():
         _set_win_dark_titlebar(window, theme == "dark")
         _bind_drag_drop(window, api)
 
+    window.events.closing += on_closing
     window.events.loaded += on_loaded
     webview.start(debug=False, http_server=True)
+    tray.stop()
 
 
 if __name__ == "__main__":

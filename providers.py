@@ -1,0 +1,277 @@
+"""Pluggable AI providers: Antigravity CLI (agy), OpenAI-compatible API, and local Ollama."""
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
+
+PROVIDERS = [
+    ("agy", "Antigravity CLI (agy · Gemini)"),
+    ("openai", "OpenAI 兼容 API（DeepSeek / Gemini API / 智谱 / 硅基流动等）"),
+    ("ollama", "本地 Ollama 模型（完全离线）"),
+]
+
+
+def agy_exe() -> str:
+    exe = shutil.which("agy.exe") or shutil.which("agy.cmd") or shutil.which("agy")
+    if not exe:
+        fallback = Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe"
+        if fallback.is_file():
+            exe = str(fallback)
+    if not exe:
+        raise RuntimeError("未找到 Antigravity CLI (agy)，请确认已安装并登录 Antigravity。")
+    return exe
+
+
+def _extract_json_dict(raw_text: str, schema_obj: dict | None = None) -> dict | None:
+    raw = (raw_text or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.S)
+    candidates = [raw]
+    m = re.search(r"\{[\s\S]*\}", raw)
+    if m and m.group(0) != raw:
+        candidates.append(m.group(0))
+    req = set((schema_obj or {}).get("required", []))
+    for cand in candidates:
+        try:
+            parsed = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(parsed, dict) and (not req or req <= set(parsed)):
+            return parsed
+    return None
+
+
+def _try_extract_agy_json(payload, schema_obj: dict, strict_req: bool = False) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("structured_output")
+    if isinstance(data, dict):
+        if not strict_req:
+            return data
+        req = set(schema_obj.get("required", []))
+        if not req or req <= set(data):
+            return data
+    return _extract_json_dict(payload.get("response") or "", schema_obj if strict_req else None)
+
+
+def check_account(cfg: dict, agy_resolver=None, run_fn=None) -> str:
+    """Verify the active AI provider is configured and reachable."""
+    provider = (cfg.get("ai_provider") or "agy").lower()
+    if provider == "agy":
+        exe = agy_resolver() if agy_resolver else agy_exe()
+        runner = run_fn or subprocess.run
+        r = runner([exe, "usage"], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        out = (r.stdout + r.stderr).decode("utf-8", "replace").lower()
+        if r.returncode or ("limit" not in out and "gemini" not in out):
+            raise RuntimeError("未确认 Antigravity (agy) 登录状态，请先在终端运行 agy 登录。")
+        return "Antigravity CLI (agy) 已就绪"
+
+    if provider == "openai":
+        base = (cfg.get("api_base") or "").strip().rstrip("/")
+        key = (cfg.get("api_key") or "").strip()
+        model = (cfg.get("ai_model") or "").strip()
+        if not base or not key or not model:
+            raise RuntimeError("请先在「设置」中填好 OpenAI 兼容 API 的 Base URL、API Key 与模型名称。")
+        return f"OpenAI 兼容接口已配置（{model}）"
+
+    if provider == "ollama":
+        base = (cfg.get("ollama_url") or "http://127.0.0.1:11434").strip().rstrip("/")
+        model = (cfg.get("ai_model") or "").strip()
+        if not model:
+            raise RuntimeError("请先在「设置」中填写本地 Ollama 模型名称（如 qwen2.5:7b）。")
+        opener = build_opener(ProxyHandler({}))
+        try:
+            with opener.open(Request(base + "/api/tags"), timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            names = [m.get("name", "") for m in data.get("models", [])]
+            if names and not any(n == model or n.startswith(model + ":") for n in names):
+                return f"Ollama 在线（提示：未在本地列表看到 {model}，已装：{', '.join(names[:5])}）"
+            return f"本地 Ollama 已就绪（{model}）"
+        except Exception as e:
+            raise RuntimeError(f"无法连接本地 Ollama（{base}），请确认 Ollama 服务已启动。") from e
+
+    raise RuntimeError(f"未知的 AI 后端类型：{provider}")
+
+
+def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict) -> dict:
+    base = (cfg.get("api_base") or "").strip().rstrip("/")
+    key = (cfg.get("api_key") or "").strip()
+    model = (cfg.get("ai_model") or "").strip()
+    if not base or not key or not model:
+        raise RuntimeError("OpenAI 兼容 API 配置不完整，请检查 Base URL、API Key 与模型名称。")
+    endpoint = base if base.endswith("/chat/completions") else (base + "/chat/completions")
+    schema_hint = "\n\n【严格输出要求】仅返回一个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释，必须包含全部必需字段：" + json.dumps(schema_obj, ensure_ascii=False)
+
+    if images:
+        content = [{"type": "text", "text": text + schema_hint}]
+        for im in images:
+            p = work / im.name if not im.is_absolute() else im
+            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+    else:
+        content = text + schema_hint
+
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "You are a strict JSON generator. Return only valid JSON matching the requested schema."},
+            {"role": "user", "content": content},
+        ],
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {key}",
+        "User-Agent": "StudyInbox-Workbench/1.0",
+    }
+
+    last_err = ""
+    for attempt in range(2):
+        try:
+            req = Request(endpoint, json.dumps(body, ensure_ascii=False).encode("utf-8"), headers)
+            with urlopen(req, timeout=300) as resp:
+                raw = json.loads(resp.read().decode("utf-8", "replace"))
+            msg_content = raw["choices"][0]["message"]["content"]
+            parsed = _extract_json_dict(msg_content, schema_obj)
+            if parsed is not None:
+                return parsed
+            last_err = "模型返回内容不是合法 JSON：\n" + str(msg_content)[:1500]
+        except HTTPError as e:
+            err_body = e.read().decode("utf-8", "replace")[:1500]
+            last_err = f"HTTP {e.code}: {err_body}"
+            if e.code in (401, 403, 429):
+                break
+        except (URLError, TimeoutError, Exception) as e:
+            last_err = str(e)
+        if attempt == 0:
+            # Retry without response_format in case provider does not support json_object
+            body.pop("response_format", None)
+            time.sleep(3)
+
+    if re.search(r"429|rate limit|quota|insufficient|balance", last_err, re.I):
+        raise RuntimeError("OpenAI 兼容 API 额度或速率受限：" + last_err[:160])
+    raise RuntimeError("OpenAI 兼容 API 未返回完整合法 JSON：" + last_err[:160])
+
+
+def _ask_ollama(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict) -> dict:
+    base = (cfg.get("ollama_url") or "http://127.0.0.1:11434").strip().rstrip("/")
+    model = (cfg.get("ai_model") or "").strip()
+    if not model:
+        raise RuntimeError("请先在「设置」中填写 Ollama 模型名称。")
+    schema_hint = "\n\n仅返回严格匹配以下 JSON Schema 的纯 JSON 对象：\n" + json.dumps(schema_obj, ensure_ascii=False)
+    msg = {"role": "user", "content": text + schema_hint}
+    if images:
+        msg["images"] = [
+            base64.b64encode((work / im.name if not im.is_absolute() else im).read_bytes()).decode("ascii")
+            for im in images
+        ]
+    body = {"model": model, "messages": [msg], "stream": False, "format": "json", "options": {"temperature": 0.2}}
+    opener = build_opener(ProxyHandler({}))
+    req = Request(base + "/api/chat", json.dumps(body, ensure_ascii=False).encode("utf-8"), {"Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=600) as resp:
+            raw = json.loads(resp.read().decode("utf-8", "replace"))
+        content = raw.get("message", {}).get("content", "")
+        parsed = _extract_json_dict(content, schema_obj)
+        if parsed is not None:
+            return parsed
+        raise RuntimeError("Ollama 返回内容不符合 JSON Schema：" + content[:200])
+    except Exception as e:
+        raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
+
+
+def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, schema_obj: dict,
+           put_fn, agy_resolver=None, run_fn=None) -> dict:
+    """Dispatch structured AI prompt to the configured provider and clear stale error log on success."""
+    provider = (cfg.get("ai_provider") or "agy").lower()
+    err_log = db_dir / "last_ai_error.log"
+
+    if provider == "openai":
+        try:
+            res = _ask_openai_compat(cfg, work, images, text, schema_obj)
+            err_log.unlink(missing_ok=True)
+            return res
+        except Exception as e:
+            try:
+                err_log.write_text(str(e)[-8000:], encoding="utf-8")
+            except OSError:
+                pass
+            raise
+
+    if provider == "ollama":
+        try:
+            res = _ask_ollama(cfg, work, images, text, schema_obj)
+            err_log.unlink(missing_ok=True)
+            return res
+        except Exception as e:
+            try:
+                err_log.write_text(str(e)[-8000:], encoding="utf-8")
+            except OSError:
+                pass
+            raise
+
+    # Default: Antigravity CLI (agy)
+    schema_file = work / "format.json"
+    prompt_file = work / "prompt.txt"
+    put_fn(schema_file, schema_obj)
+    prompt_file.write_text(text, encoding="utf-8")
+    ai_model = cfg.get("ai_model") or "gemini-4-neon-medium"
+    if images:
+        img_list = "\n".join("- " + str((work / im.name).resolve()) for im in images)
+        short_prompt = (
+            f"Use read_file to read {prompt_file.resolve()} and every image listed below, then follow the instructions in prompt.txt strictly.\n"
+            f"Do NOT call any tool other than read_file on these exact files, do NOT run commands, do NOT modify files.\n"
+            f"Images:\n{img_list}\nReturn strictly valid JSON matching the output schema."
+        )
+    else:
+        short_prompt = (
+            f"Use read_file to read {prompt_file.resolve()}, then follow the instructions in prompt.txt strictly.\n"
+            f"Do NOT call any tool other than read_file on prompt.txt, do NOT run commands, do NOT modify files.\n"
+            f"Return strictly valid JSON matching the output schema."
+        )
+    exe = agy_resolver() if agy_resolver else agy_exe()
+    args = [
+        exe, "--disable-slash-commands", "--model", ai_model, "--output-format", "json",
+        "--json-schema", str(schema_file.resolve()), "--add-dir", str(work.resolve()),
+        "--dangerously-skip-permissions", "--print", short_prompt,
+    ]
+    last_err = ""
+    runner = run_fn or subprocess.run
+    for attempt in range(2):
+        r = runner(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1200, cwd=work, stdin=subprocess.DEVNULL)
+        stdout = r.stdout.decode("utf-8", "replace")
+        stderr = r.stderr.decode("utf-8", "replace")
+        try:
+            payload = json.loads(stdout)
+        except Exception:
+            payload = None
+        if isinstance(payload, dict) and payload.get("status") == "SUCCESS":
+            recovered = _try_extract_agy_json(payload, schema_obj, strict_req=False)
+            if recovered is not None:
+                err_log.unlink(missing_ok=True)
+                return recovered
+        if isinstance(payload, dict) and "interrupted" in str(payload.get("error", "")).lower():
+            recovered = _try_extract_agy_json(payload, schema_obj, strict_req=True)
+            if recovered is not None:
+                err_log.unlink(missing_ok=True)
+                return recovered
+        last_err = (payload.get("error", "") if isinstance(payload, dict) else "") + "\n" + stderr + "\n" + stdout[-2000:]
+        if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
+            break
+        if attempt == 0:
+            time.sleep(5)
+    try:
+        err_log.write_text(last_err[-8000:], encoding="utf-8")
+    except OSError:
+        pass
+    msg = "账号额度或速率限制" if re.search(r"usage limit|rate limit|quota|429", last_err, re.I) else "请检查 Antigravity CLI (agy) 登录与联网状态"
+    raise RuntimeError("Antigravity (Gemini) 未生成完整结果。" + msg)

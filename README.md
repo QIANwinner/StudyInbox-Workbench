@@ -1,41 +1,66 @@
-# StudyInbox Workbench · AI 学习收件夹（Gemini + Obsidian + Anki）
+# StudyInbox Workbench · AI 学习收件夹（多 AI 引擎 + Obsidian + Anki）
 
-> 一站式 Windows 桌面学习工作台：把课件、图片、音视频或 B站 / YouTube 课程链接拖进窗口，自动由 **Antigravity (Gemini)** 生成 **Obsidian 中文微课讲义**、**可编辑 Canvas 思维导图**、**双语 Anki 闪卡**与**本机英文 MP3 发音**，自动同步 **AnkiWeb**，并根据复习中的「重来」记录自动生成**错题强化变式题**。
+[![Offline Tests](https://github.com/QIANwinner/StudyInbox-Workbench/actions/workflows/test.yml/badge.svg)](https://github.com/QIANwinner/StudyInbox-Workbench/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/QIANwinner/StudyInbox-Workbench?color=18a999)](https://github.com/QIANwinner/StudyInbox-Workbench/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+> 一站式 Windows 原生桌面学习工作台：把课件、图片、音视频、B站 / YouTube 课程、**arXiv 论文**或**技术博客网页**拖进窗口，自动由 **Antigravity Gemini / OpenAI 兼容 API / 本地 Ollama** 生成 **Obsidian 中文微课讲义**、**可编辑 Canvas 思维导图**、**问答或 Cloze 填空 Anki 闪卡**与**神经语音英文 MP3 发音**，自动按分类归档并同步 **AnkiWeb**，同时统计**近 30 天薄弱知识点**并生成**错题强化变式题**。
+
+---
+
+## 界面预览
+
+| 深色模式 · 投喂与实时进度条（arXiv / B站 / 网页） | 浅色模式 · 学习成果筛选与卡片预览 |
+| :---: | :---: |
+| ![Workbench Dark](docs/screenshots/workbench-dark.png) | ![Workbench Light](docs/screenshots/workbench-light.png) |
+
+| 近 30 天薄弱点统计看板 & 错题即时强化 |
+| :---: |
+| ![Drills Analytics](docs/screenshots/drills-analytics.png) |
 
 ---
 
 ## 核心特性
 
 ### 1. 现代化原生桌面工作台（`pywebview` + WebView2）
-- **浅色 / 深色模式一键切换**：内置低眩光暗夜青绿配色，自动联动 **Windows 10/11 原生深色标题栏**并持久化记忆。
-- **原生大文件拖拽投喂**：直接从资源管理器/微信/桌面拖入 PDF、PPTX、DOCX、图片、本地 MP4/MKV/MP3、SRT/VTT 字幕，按原盘直拷进 `AI收件夹`，大视频零内存占用，自动按 SHA-256 去重。
-- **B站 / YouTube 课程链接一键解析 & B站多分 P 批量展开**：支持直接粘贴带文字的分享文案或单集/分 P 链接，实时预览识别出的平台与去重状态；粘贴 B站链接时自动弹出「分 P 批量展开」条，可一键查询总集数并按范围（如 `P1 ~ P5`，单次上限 30 集）展开投放。
-- **可读课程名自动命名**：在线课程自动获取视频真实标题（兜底 AI 中文主题）作为 Obsidian 笔记目录和 Anki 子牌组名（多批次自动归入同一目录/子牌组），告别难以辨认的 `BV` 编号。
-- **实时分阶段进度条 + 动态剩余时间预估（ETA）**：跨页面展示四阶段进度（`提取/转写 → AI 初稿 → AI 复核 → MP3/导图/AnkiWeb 同步`），每秒平滑倒计时并根据本机实际速度自适应校准后续批次耗时。
-- **一键单删 & 多选批量同步删除**：支持单条或全选/多选批量删除学习项目与错题强化记录——按安全顺序同步清理 `AI收件夹` 源文件/链接、Obsidian 讲义与导图、Anki 子牌组与卡片，并**合并触发一次 AnkiWeb 云端同步**（严格限制在 `AI学习::*` / `AI错题强化::*`，绝不触碰原有牌组和笔记）。
-- **可视化设置与实时日志**：无需手改 JSON，界面内直接切换 Gemini 模型、调整每日限额、开关各功能模块、启停后台服务、一键同步 AnkiWeb 与查询 Antigravity 剩余额度。
+- **浅色 / 深色模式一键切换**：低眩光暗夜青绿配色，自动联动 **Windows 10/11 原生深色标题栏**并持久化记忆。
+- **单实例防双开 + 系统托盘 + Windows 完成通知**：重复双击自动唤醒已有窗口；支持最小化到右下角系统托盘常驻（右键快速打开窗口 / 扫描错题 / 打开收件夹 / 退出）；资料处理完成或错题强化生成后弹出 Windows Toast 通知。
+- **多来源资料一键投喂**：
+  - **本地文件原生拖拽**：PDF、PPTX、DOCX、PNG/JPG/WebP、本地 MP4/MKV/MP3/WAV、SRT/VTT 字幕，按原盘直拷进 `AI收件夹`（大视频零内存占用），自动按 SHA-256 去重。
+  - **B站 / YouTube / arXiv / 网页文章链接**：实时识别平台与去重状态；B站支持**分 P 批量展开**（查总集数并按 `P1 ~ P5` 一键展开，上限保护防误投）；**arXiv 链接自动拉取 Atom 真实论文标题并下载官方 PDF**；**公开技术博客 / 文档网页自动正文清洗分块**（内置私网/回环地址 SSRF 拦截）。
+- **分类子目录与多级牌组路由**：自动读取你 Obsidian 仓库已有分类目录，投喂时可指定归类（如 `论文研读` / `学校课内课程`），自动写入 `AI学习笔记/<分类>/<可读标题>` 与嵌套 Anki 牌组 `AI学习::<分类>::<可读标题>`。
+- **学习成果搜索筛选 + 卡片预览与单卡同步删除**：支持按关键词与类型（文档 / 视频 / 论文网页）实时筛选；点击「卡片」可在弹窗内逐张预览问题、答案、解析、窗内试听发音，并**单张删除**（同步移除 Anki 笔记与本地记录并触发 AnkiWeb 同步）。
+- **一键单删 & 多选批量同步删除**：按安全顺序同步清理 `AI收件夹` 源文件/链接、Obsidian 讲义与导图、Anki 子牌组与卡片，并合并触发一次 AnkiWeb 同步（严格限制在 `AI学习::*` / `AI错题强化::*`，绝不触碰原有笔记和牌组）。
+- **实时分阶段进度条 + 动态 ETA**：跨页面展示四阶段进度（`提取/转写 → AI 初稿 → AI 复核 → 语音/导图/AnkiWeb 同步`），每秒平滑倒计时并自适应校准耗时。
+- **干净日志管理**：`watcher.log` 对 Anki 离线状态去重不再每 10 分钟刷屏，超过 800 行自动滚动保留最新 500 行；AI 调用恢复后自动清理过期 `last_ai_error.log`；日志页支持「清空日志」。
 
-### 2. 全自动 AI 学习流水线（Antigravity Gemini 驱动）
-- **双轮生成 + 严格复核**：通过 Antigravity CLI（`agy --print --json-schema`）强校验结构化输出，先生成草稿再逐项核对公式、上下标、单位与原文摘录，降低幻觉。
-- **多格式资料支持**：
-  - 文档与图片：PDF、PNG、JPEG、WebP 原生处理；PPTX、DOCX 通过本机 **LibreOffice** 无头转 PDF。
-  - 在线与本地课程：通过 `yt-dlp` + **Deno** 获取公开课程中英文字幕，无字幕时自动下载音频并使用本机 CPU 版 **faster-whisper** 转写（直接传入 FFmpeg 解码的 16kHz numpy PCM，彻底规避 PyAV 19+ 兼容问题）。
-- **英文 MP3 发音（Edge 神经语音 + 本地离线 SAPI 双引擎）**：支持免 API Key 的微软 **Edge Neural TTS**（5 种美式/英式真人自然音色，断网时自动降级到本地 Windows `System.Speech` + FFmpeg），支持「仅对英文卡片配音」过滤与设置页一键窗内试听；正反面分别配音并缓存复用，写入 Anki 媒体库支持手机端播放。
-- **原生 Obsidian Canvas 思维导图**：每批（最多 8 页或 8 个视频片段）自动生成同名 `.md` 讲义与 `.canvas` 白板导图并建立双向链接，工作台内支持一键直达 Obsidian 打开。
-- **错题自动强化**：空闲时约每 10 分钟查询最近 7 天在 Anki 点过「重来（Again）」的 StudyInbox 卡片，每张生成 1–2 道全新英文迁移/情境变式题（附中文易错点与正反面 MP3），入库 `AI错题强化` 牌组并在 Obsidian `AI学习笔记/错题强化` 生成默认折叠答案的专项讲义，内置 7 天防重复冷却。
+### 2. 多 AI 引擎与个性化制卡流水线
+- **三大可插拔 AI 后端（设置页支持一键「测试连接」）**：
+  - **Antigravity CLI (`agy`)**：支持 Gemini 系列模型，带 JSON Schema 强校验。
+  - **OpenAI 兼容 API (`openai`)**：支持 DeepSeek、OpenRouter、硅基流动、OneAPI 等任意 `/v1/chat/completions` 接口（支持图文多模态输入）。
+  - **Ollama 本地大模型 (`ollama`)**：完全离线、免 API Key 运行本地模型（如 `qwen2.5`、`llama3.2-vision`）。
+- **可自定义学习画像、制卡语言与卡片题型**：内置 4 套快捷预设（工科全英文 / 考研中文 / 论文双语 / 通用自主学习），可自由填写学科画像、切换 `全英文考试 / 中英双语 / 全中文` 制卡语言，以及选择 **基础问答卡** 或 **Cloze 填空卡（自动检测 Anki `Cloze / 填空题` 笔记类型）**。
+- **双轮生成 + 严格复核**：先生成草稿再逐项核对公式、上下标、单位与原文摘录，降低幻觉。
+- **Edge 神经语音 + 本地离线 SAPI 双引擎**：支持免 API Key 的微软 **Edge Neural TTS**（5 种美式/英式自然音色，断网自动回退本机 SAPI + FFmpeg），支持「仅对英文卡片配音」与设置页一键窗内试听。
+- **原生 Obsidian Canvas 思维导图**：每批自动生成同名 `.md` 讲义与 `.canvas` 白板导图并建立双向链接，工作台一键直达 Obsidian。
+- **近 30 天薄弱点统计 + 错题即时强化**：统计 Anki 近 30 天「重来（Again）」高频失分课程排行与 Top 6 遗忘卡片；点击「🔍 立即扫描错题」无需等待定时轮询即可立刻生成全新变式强化题与专项讲义。
+- **Anki 自动路径检测**：自动探测 `Program Files`、`Program Files (x86)`、`%LOCALAPPDATA%\Programs\Anki` 与 `PATH` 中的 Anki 可执行文件，无需写死安装路径。
 
 ---
 
 ## 环境要求
 
-- **操作系统**：Windows 10 / 11（64 位，系统已自带 WebView2 与英文 SAPI 语音包）
+- **操作系统**：Windows 10 / 11（64 位，系统自带 WebView2 与英文 SAPI 语音包）
 - **Python**：64 位 Python 3.11 或 3.12（含 Tk）
-- **AI 引擎**：已安装并登录 **Antigravity CLI（`agy`）**（可通过 `agy usage` 验证登录与剩余额度）
+- **AI 引擎（三选一）**：
+  - **Antigravity CLI (`agy`)**（已登录，可通过 `agy usage` 验证）
+  - 任意 **OpenAI 兼容 API**（填写 Base URL + API Key + 模型名）
+  - 本地 **Ollama**（默认 `http://127.0.0.1:11434`）
 - **笔记与记忆软件**：
   - [Obsidian](https://obsidian.md/)（启用内置 `Canvas` 核心插件）
   - [Anki 桌面端](https://apps.ankiweb.net/) + 官方插件 [AnkiConnect（2055492159）](https://ankiweb.net/shared/info/2055492159)
 - **可选增强**：
-  - [Deno](https://deno.com/)（用于 YouTube 视频 JS 解析，`Setup.cmd` 可自动引导安装）
+  - [Deno](https://deno.com/)（用于 YouTube 视频 JS 解析）
   - [LibreOffice](https://www.libreoffice.org/)（用于直接处理 `.pptx` / `.docx` 课件）
 
 ---
@@ -54,12 +79,12 @@ cd StudyInbox-Workbench
    - 自动创建独立 `.venv` 并安装 `requirements.txt` 中的全部依赖；
    - 选择你现有的 Obsidian 仓库根目录（自动创建 `AI收件夹` 与 `AI学习笔记`，不改动任何原有笔记）；
    - 确认 Anki 用户、双字段问答笔记类型（如 `Basic` / `问答题`）、AnkiWeb 自动同步与每日 AI 请求上限；
-   - 自动测试 Windows 英文语音与 FFmpeg MP3 合成，并生成本机 `settings.json`。
+   - 生成本机 `settings.json`。
 
 ### 3. 启动桌面工作台
 - 双击 **`App.cmd`** 或无黑框脚本 **`StudyInbox工作台.vbs`** 启动桌面工作台；
-- 在窗口顶部确认 **后台自动处理服务** 与 **AnkiConnect** 亮绿灯后，直接拖入课件或粘贴 B站 / YouTube 链接即可开始自动制卡与记笔记！
-- 如需纯命令行后台运行，也可直接双击 **`Start.cmd`**。
+- 在「设置」页可按需切换 AI 后端、学习画像、制卡语言、Cloze 填空模式、语音音色与系统托盘选项；
+- 确认顶部 **后台自动处理服务** 与 **AnkiConnect** 亮绿灯后，拖入课件或粘贴 B站 / YouTube / arXiv / 网页链接即可全自动处理！
 
 ---
 
@@ -67,14 +92,21 @@ cd StudyInbox-Workbench
 
 ```text
 StudyInbox-Workbench/
-├── app.py                  # pywebview 桌面工作台后端（状态、拖拽、批量同步删除、主题联动）
+├── app.py                  # pywebview 桌面工作台后端（状态、拖拽、批量/单卡删除、薄弱点统计、托盘）
 ├── ui/
-│   └── index.html          # 工作台现代前端界面（深/浅色模式、实时进度条与 ETA、多选批量管理）
-├── study.py                # 核心后台守护进程（Antigravity Gemini 调用、复核、去重、入库、进度上报）
+│   ├── index.html          # 工作台结构（投喂、学习成果、错题看板、日志、设置、卡片预览弹窗）
+│   ├── style.css           # 深/浅色主题变量、响应式布局、进度条与看板样式
+│   └── app.js              # 前端状态管理、链接解析、分P展开、搜索筛选与交互逻辑
+├── study.py                # 核心后台守护进程（双轮生成复核、分类/牌组路由、去重入库、日志滚动）
+├── providers.py            # 可插拔多 AI 引擎适配层（Antigravity CLI / OpenAI 兼容 API / Ollama）
+├── web_ingest.py           # arXiv 论文 PDF/标题拉取与公开网页正文清洗提取（含 SSRF 校验）
+├── notify.py               # Windows 单实例互斥锁、系统托盘（pystray）与 Toast 完成通知
 ├── courses.py              # B站 / YouTube 链接规范化、yt-dlp 拉取、字幕解析与 Whisper 本机转写
-├── enrich.py               # Windows System.Speech + FFmpeg 英文 MP3 合成与 JSON Canvas 导图生成
-├── drills.py               # Anki 错题（Again）扫描、7 天冷却与英文变式强化题生成
+├── enrich.py               # Edge Neural TTS / Windows SAPI 英文 MP3 合成与 JSON Canvas 导图生成
+├── drills.py               # Anki 错题（Again）扫描、7 天冷却与个性化变式强化题生成
 ├── link_input.py           # 轻量 Tkinter 链接录入小窗（备用）
+├── docs/screenshots/       # 工作台深/浅色与错题看板预览图
+├── .github/workflows/      # GitHub Actions 自动化离线测试工作流
 ├── Setup.cmd               # 一键创建 .venv、安装依赖与交互式初始化向导
 ├── Start.cmd               # 命令行后台守护进程启动脚本
 ├── App.cmd                 # 桌面工作台启动脚本
@@ -95,16 +127,20 @@ StudyInbox-Workbench/
 |---|---|---|
 | `root` | Obsidian 仓库根目录路径 | 初始化选择 |
 | `profile` | 目标 Anki 用户名（防误写其他用户） | 初始化检测 |
-| `model` / `fields` | 双字段单向问答笔记类型及正反面字段名 | `Basic` / `问答题` |
-| `ai_model` | Antigravity Gemini 模型名称 | `gemini-4-neon-medium` |
+| `model` / `fields` | 双字段问答笔记类型及正反面字段名 | `Basic` / `问答题` |
+| `ai_provider` | AI 后端引擎（`agy` / `openai` / `ollama`） | `agy` |
+| `ai_model` | 所用 AI 模型名称 | `gemini-4-neon-medium` |
+| `api_base` / `api_key` | OpenAI 兼容 API 地址与密钥（仅 `openai` 生效） | `https://api.openai.com/v1` / `""` |
+| `ollama_url` | 本地 Ollama 服务地址（仅 `ollama` 生效） | `http://127.0.0.1:11434` |
+| `persona` | 自定义学习者画像与学科背景 | 可自由配置 |
+| `card_lang` | 制卡语言（`en_exam` / `bilingual` / `zh`） | `en_exam` |
+| `card_type` | 卡片题型（`basic` 基础问答 / `cloze` 填空挖空） | `basic` |
+| `active_category` | 投喂默认归类子目录（空或「默认」不分组） | `""` |
 | `daily` | 每日本地 AI 请求上限（`0` 表示不限制） | `12` |
-| `speech` | 是否自动合成正反面英文 MP3 发音 | `true` |
-| `tts_engine` | 语音引擎（`edge` 神经语音 / `sapi` 本地离线） | `edge` |
-| `tts_voice` | Edge 神经语音音色（美音/英音多选） | `en-US-JennyNeural` |
+| `speech` / `tts_engine` / `tts_voice` | 英文 MP3 开关、引擎（`edge`/`sapi`）与音色 | `true` / `edge` / `en-US-JennyNeural` |
 | `speech_english_only` | 仅对英文卡片配音（自动跳过纯中文卡） | `true` |
-| `practice` | 是否开启错题自动强化 | `true` |
-| `video` | 是否开启 B站 / YouTube 与本地音视频处理 | `true` |
-| `cloud` | 入库后是否自动触发 AnkiWeb 同步 | `true` |
+| `practice` / `video` / `cloud` | 错题强化、音视频处理、AnkiWeb 自动同步开关 | `true` |
+| `toast` / `minimize_to_tray` | Windows 完成通知与关闭窗口最小化到托盘 | `true` / `false` |
 | `theme` | 工作台外观主题（`dark` / `light`） | `dark` |
 
 ---
@@ -122,11 +158,12 @@ StudyInbox-Workbench/
 
 ## 隐私与数据安全
 
-- `settings.json` 与 `local-state/`（含学习缓存、转写文本、音频、日志）均已在 `.gitignore` 中排除，不会随代码提交。
+- `settings.json`（含个人路径与 API Key）与 `local-state/`（含学习缓存、转写文本、音频、日志）均已在 `.gitignore` 中排除，不会随代码提交。
 - 程序永不移动或改写你原有的 Obsidian 笔记与 Anki 牌组；工作台的一键/批量删除功能强制校验路径与 `AI学习::*` / `AI错题强化::*` 牌组前缀。
+- 网页文章抓取模块内置主机校验，自动拒绝 `localhost` / 内网私有 IP（防 SSRF）。
 
 ---
 
 ## 致谢与许可
 
-基于 StudyInbox 2.0 架构深度重构与桌面化增强，适配 Antigravity Gemini CLI 后端与 `pywebview` 原生工作台。以 [MIT License](LICENSE) 开源发布。
+基于 StudyInbox 2.0 架构深度重构与桌面化增强，适配多 AI 后端与 `pywebview` 原生工作台。以 [MIT License](LICENSE) 开源发布。

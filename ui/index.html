@@ -4,493 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>StudyInbox 工作台</title>
-<style>
-  :root, [data-theme="light"] {
-    --bg: #f5f7f9;
-    --surface: #ffffff;
-    --surface-soft: #eef3f5;
-    --row-bg: #fbfcfd;
-    --input-bg: #f9fbfc;
-    --border: #e1e8ee;
-    --divider: #edf2f6;
-    --text: #14242e;
-    --muted: #5a6f7e;
-    --brand: #0c6e63;
-    --brand-hover: #095950;
-    --brand-soft: #e4f4f1;
-    --brand-badge: #c9eae3;
-    --drop-bg: linear-gradient(180deg, #fafdfd 0%, #eff8f6 100%);
-    --drop-border: #b8d3cf;
-    --drop-hover-bg: #e5f5f2;
-    --chip-bg: #ffffff;
-    --chip-border: #d3e5e3;
-    --chip-text: #2f5459;
-    --ok: #15803d;
-    --ok-bg: #e8f8ee;
-    --warn: #b45309;
-    --warn-bg: #fef3e2;
-    --info: #1d5fa7;
-    --info-bg: #e8f1fb;
-    --err: #b91c1c;
-    --err-bg: #fdecec;
-    --danger-border: #f2c8c8;
-    --danger-bg: #fff6f6;
-    --switch-off: #cbd5e1;
-    --toast-bg: #172833;
-    --log-bg: #0f1920;
-    --log-text: #d7e5ee;
-    --shadow: 0 2px 10px rgba(15, 35, 50, 0.045);
-    --radius: 14px;
-    color-scheme: light;
-  }
-
-  [data-theme="dark"] {
-    --bg: #0c1217;
-    --surface: #131c23;
-    --surface-soft: #1b2832;
-    --row-bg: #17222b;
-    --input-bg: #0f171d;
-    --border: #243441;
-    --divider: #1f2e3a;
-    --text: #e6eff5;
-    --muted: #8ea3b2;
-    --brand: #18a999;
-    --brand-hover: #1ec0ae;
-    --brand-soft: rgba(24, 169, 153, 0.16);
-    --brand-badge: rgba(24, 169, 153, 0.28);
-    --drop-bg: linear-gradient(180deg, #132127 0%, #0f1b21 100%);
-    --drop-border: #275b56;
-    --drop-hover-bg: #152d30;
-    --chip-bg: #17252f;
-    --chip-border: #28424d;
-    --chip-text: #a5d6d0;
-    --ok: #4ade80;
-    --ok-bg: rgba(34, 197, 94, 0.15);
-    --warn: #fbbf24;
-    --warn-bg: rgba(245, 158, 11, 0.15);
-    --info: #60a5fa;
-    --info-bg: rgba(59, 130, 246, 0.16);
-    --err: #f87171;
-    --err-bg: rgba(239, 68, 68, 0.16);
-    --danger-border: rgba(248, 113, 113, 0.35);
-    --danger-bg: rgba(239, 68, 68, 0.10);
-    --switch-off: #314554;
-    --toast-bg: #1e2d38;
-    --log-bg: #080d11;
-    --log-text: #cfe0eb;
-    --shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
-    color-scheme: dark;
-  }
-
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0; padding: 0; height: 100%;
-    font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
-    background: var(--bg); color: var(--text);
-    overflow: hidden;
-    transition: background 0.18s ease, color 0.18s ease;
-  }
-
-  /* Sleek scrollbars */
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
-  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
-
-  .shell {
-    display: grid;
-    grid-template-columns: 228px 1fr;
-    height: 100vh;
-  }
-
-  /* Sidebar */
-  .sidebar {
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-    display: flex; flex-direction: column;
-    padding: 20px 14px 14px;
-    user-select: none;
-  }
-  .logo {
-    display: flex; align-items: center; gap: 10px;
-    padding: 4px 10px 18px;
-  }
-  .logo-badge {
-    width: 34px; height: 34px; border-radius: 10px;
-    background: linear-gradient(135deg, #0e8275, #18b5a2);
-    color: #fff; font-weight: 800; font-size: 16px;
-    display: grid; place-items: center;
-    box-shadow: 0 4px 12px rgba(24, 169, 153, 0.28);
-    flex-shrink: 0;
-  }
-  .logo-text h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.2px; }
-  .logo-text span { font-size: 11px; color: var(--muted); }
-  .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
-  .nav-btn {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px; border: none; border-radius: 10px;
-    background: transparent; color: var(--muted);
-    font-size: 13.5px; font-weight: 600; cursor: pointer;
-    text-align: left; transition: all 0.14s ease;
-  }
-  .nav-btn:hover { background: var(--surface-soft); color: var(--text); }
-  .nav-btn.active { background: var(--brand-soft); color: var(--brand); }
-  .nav-btn .badge {
-    margin-left: auto; font-size: 11px; font-weight: 700;
-    padding: 1px 7px; border-radius: 999px;
-    background: var(--surface-soft); color: var(--muted);
-  }
-  .nav-btn.active .badge { background: var(--brand-badge); color: var(--brand); }
-
-  /* Theme Segmented Toggle */
-  .theme-switch {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
-    background: var(--bg); border: 1px solid var(--border);
-    border-radius: 10px; padding: 3px; margin-bottom: 10px;
-  }
-  .theme-opt {
-    border: none; background: transparent; color: var(--muted);
-    padding: 6px 4px; border-radius: 7px; font-size: 12px; font-weight: 600;
-    cursor: pointer; transition: all 0.14s ease;
-  }
-  .theme-opt.active {
-    background: var(--surface); color: var(--text);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
-  }
-
-  .sidebar-footer {
-    border-top: 1px solid var(--border);
-    padding-top: 12px; display: flex; flex-direction: column; gap: 4px;
-  }
-  .quick-link {
-    display: flex; align-items: center; gap: 8px;
-    padding: 7px 10px; border-radius: 8px; border: none;
-    background: transparent; color: var(--muted);
-    font-size: 12.5px; cursor: pointer; text-align: left;
-    transition: all 0.14s ease;
-  }
-  .quick-link:hover { background: var(--surface-soft); color: var(--text); }
-
-  /* Main */
-  .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  .topbar {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
-    padding: 16px 24px 10px;
-  }
-  .stat-card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 12px; padding: 12px 14px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    box-shadow: var(--shadow);
-  }
-  .stat-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .stat-label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
-  .stat-value {
-    font-size: 13.5px; font-weight: 700;
-    display: flex; align-items: center; gap: 7px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  .dot.ok { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22); }
-  .dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.20); }
-  .dot.warn { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22); }
-
-  .content { flex: 1; overflow-y: auto; padding: 10px 24px 24px; }
-  .page { display: none; animation: fadeIn 0.15s ease; }
-  .page.active { display: block; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-
-  /* Buttons */
-  .btn {
-    border: 1px solid var(--border); background: var(--surface-soft); color: var(--text);
-    padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
-    cursor: pointer; transition: all 0.14s ease; display: inline-flex; align-items: center; gap: 6px;
-    white-space: nowrap;
-  }
-  .btn:hover { filter: brightness(1.06); border-color: var(--muted); }
-  .btn:disabled { opacity: 0.52; cursor: not-allowed; }
-  .btn-primary {
-    background: var(--brand); border-color: var(--brand); color: #ffffff;
-  }
-  .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); filter: none; }
-  .btn-danger { color: var(--err); border-color: var(--danger-border); background: var(--danger-bg); }
-  .btn-danger:hover { background: var(--err-bg); border-color: var(--err); filter: none; }
-  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
-
-  /* Feed */
-  .feed-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; margin-bottom: 16px; }
-  .card {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 18px 20px;
-    box-shadow: var(--shadow);
-  }
-  .card-head {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-bottom: 12px; gap: 10px;
-  }
-  .card-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
-  .card-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-
-  /* Dropzone */
-  .dropzone {
-    border: 2px dashed var(--drop-border); border-radius: 14px;
-    background: var(--drop-bg);
-    padding: 32px 20px; text-align: center; cursor: pointer;
-    transition: all 0.18s ease;
-  }
-  .dropzone:hover, .dropzone.dragover {
-    border-color: var(--brand);
-    background: var(--drop-hover-bg);
-    transform: translateY(-1px);
-  }
-  .drop-icon {
-    width: 52px; height: 52px; margin: 0 auto 12px;
-    border-radius: 14px; background: var(--brand-soft); color: var(--brand);
-    display: grid; place-items: center; font-size: 24px;
-  }
-  .dropzone h3 { margin: 0 0 6px; font-size: 15.5px; }
-  .dropzone .sub { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 16px; }
-  .chip {
-    font-size: 11px; padding: 3px 9px; border-radius: 999px;
-    background: var(--chip-bg); border: 1px solid var(--chip-border); color: var(--chip-text); font-weight: 600;
-  }
-
-  /* Link input */
-  .link-box {
-    width: 100%; height: 156px; resize: none;
-    border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px; font-family: "Consolas", "Microsoft YaHei UI", monospace;
-    font-size: 12.5px; line-height: 1.55; color: var(--text);
-    background: var(--input-bg); outline: none; transition: border-color 0.15s;
-  }
-  .link-box:focus { border-color: var(--brand); }
-  .link-box::placeholder { color: var(--muted); opacity: 0.75; }
-  .link-preview {
-    margin: 10px 0 12px; min-height: 36px; max-height: 76px; overflow-y: auto;
-    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-  }
-  .link-tag {
-    font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
-    background: var(--brand-soft); color: var(--brand); font-weight: 600;
-  }
-  .link-tag.done { background: var(--surface-soft); color: var(--muted); text-decoration: line-through; }
-  .bili-parts-bar {
-    display: none; align-items: center; gap: 6px; flex-wrap: wrap;
-    margin-bottom: 10px; padding: 8px 10px; border-radius: 9px;
-    background: var(--surface-soft); border: 1px solid var(--border);
-    font-size: 12px; color: var(--muted);
-  }
-  .bili-parts-bar.show { display: flex; }
-  .mini-num {
-    width: 52px; padding: 4px 6px; border: 1px solid var(--border);
-    border-radius: 7px; background: var(--input-bg); color: var(--text);
-    font-size: 12px; text-align: center; outline: none;
-  }
-  .mini-num:focus { border-color: var(--brand); }
-
-  /* Lists */
-  .list { display: flex; flex-direction: column; gap: 8px; }
-  .row {
-    display: flex; align-items: center; gap: 12px;
-    padding: 11px 14px; border: 1px solid var(--border);
-    border-radius: 11px; background: var(--row-bg);
-    transition: border-color 0.14s ease, background 0.14s ease;
-  }
-  .row.selected {
-    border-color: var(--brand);
-    background: var(--brand-soft);
-  }
-  .row-check {
-    width: 16px; height: 16px; cursor: pointer;
-    accent-color: var(--brand); flex-shrink: 0; margin: 0;
-  }
-  .head-tools {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  }
-  .check-all-label {
-    display: inline-flex; align-items: center; gap: 6px;
-    font-size: 12.5px; font-weight: 600; color: var(--muted);
-    cursor: pointer; user-select: none; padding: 4px 8px;
-    border-radius: 8px; border: 1px solid var(--border);
-    background: var(--surface-soft);
-  }
-  .check-all-label:hover { color: var(--text); }
-  .row-icon {
-    width: 34px; height: 34px; border-radius: 9px;
-    background: var(--surface-soft); color: var(--brand);
-    display: grid; place-items: center; font-size: 15px; flex-shrink: 0;
-  }
-  .row-main { flex: 1; min-width: 0; }
-  .row-title {
-    font-size: 13.5px; font-weight: 700;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .row-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .row-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
-
-  .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
-  .pill.done { background: var(--ok-bg); color: var(--ok); }
-  .pill.processing, .pill.syncing { background: var(--warn-bg); color: var(--warn); }
-  .pill.queued { background: var(--info-bg); color: var(--info); }
-  .pill.err { background: var(--err-bg); color: var(--err); }
-
-  /* Settings */
-  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-  .field label { font-size: 12.5px; font-weight: 700; color: var(--text); }
-  .field small { font-size: 11.5px; color: var(--muted); }
-  .input, select {
-    padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px;
-    font-size: 13px; background: var(--input-bg); color: var(--text); outline: none;
-  }
-  .input:focus, select:focus { border-color: var(--brand); }
-  .toggle-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 11px 0; border-bottom: 1px solid var(--divider);
-  }
-  .toggle-row:last-child { border-bottom: none; }
-  .toggle-row .t-title { font-size: 13.5px; font-weight: 600; }
-  .toggle-row .t-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-  .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
-  .switch input { opacity: 0; width: 0; height: 0; }
-  .slider {
-    position: absolute; inset: 0; cursor: pointer;
-    background: var(--switch-off); border-radius: 999px; transition: 0.2s;
-  }
-  .slider:before {
-    content: ""; position: absolute; width: 18px; height: 18px;
-    left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.2s;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  }
-  .switch input:checked + .slider { background: var(--brand); }
-  .switch input:checked + .slider:before { transform: translateX(18px); }
-
-  /* Logs */
-  .log-box {
-    background: var(--log-bg); color: var(--log-text);
-    border: 1px solid var(--border); border-radius: 10px;
-    padding: 14px; font-family: "Consolas", monospace; font-size: 12px;
-    line-height: 1.55; height: 340px; overflow-y: auto; white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  /* Toast & Drop Overlay */
-  .toast-wrap {
-    position: fixed; right: 22px; bottom: 20px; z-index: 999;
-    display: flex; flex-direction: column; gap: 8px; max-width: 400px;
-  }
-  .toast {
-    background: var(--toast-bg); color: #f1f5f9;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    padding: 11px 15px; border-radius: 11px;
-    font-size: 13px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-    animation: fadeIn 0.16s ease; line-height: 1.45; white-space: pre-line;
-  }
-  .toast.ok { background: #0e6b60; color: #fff; }
-  .toast.err { background: #991b1b; color: #fff; }
-
-  .drop-overlay {
-    display: none; position: fixed; inset: 0; z-index: 900;
-    background: rgba(24, 169, 153, 0.16); backdrop-filter: blur(3px);
-    border: 3px dashed var(--brand);
-    align-items: center; justify-content: center; pointer-events: none;
-  }
-  .drop-overlay.show { display: flex; }
-  .drop-overlay-box {
-    background: var(--surface); color: var(--brand);
-    border: 1px solid var(--border);
-    padding: 24px 36px; border-radius: 16px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
-    text-align: center; font-size: 16px; font-weight: 700;
-  }
-  .empty { text-align: center; color: var(--muted); padding: 26px 12px; font-size: 13px; }
-
-  /* Confirmation Modal */
-  .modal-backdrop {
-    display: none; position: fixed; inset: 0; z-index: 950;
-    background: rgba(5, 10, 14, 0.62); backdrop-filter: blur(3px);
-    align-items: center; justify-content: center; padding: 20px;
-  }
-  .modal-backdrop.show { display: flex; }
-  .modal {
-    width: 100%; max-width: 460px;
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 22px 24px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    animation: fadeIn 0.15s ease;
-  }
-  .modal h3 { margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--text); }
-  .modal .modal-target {
-    font-size: 13px; font-weight: 700; color: var(--brand);
-    padding: 8px 11px; border-radius: 9px; background: var(--surface-soft);
-    margin: 8px 0 12px; word-break: break-all;
-  }
-  .modal ul {
-    margin: 0 0 18px; padding-left: 18px;
-    font-size: 12.5px; color: var(--muted); line-height: 1.7;
-  }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
-
-  /* Live Progress + ETA Card */
-  .live-prog-wrap {
-    display: none;
-    padding: 0 24px 10px;
-  }
-  .live-prog-wrap.show { display: block; }
-  .live-prog-card {
-    background: var(--surface);
-    border: 1px solid var(--brand);
-    border-radius: 13px;
-    padding: 13px 16px;
-    box-shadow: var(--shadow);
-  }
-  .live-prog-card.done { border-color: var(--ok); }
-  .live-prog-top {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; margin-bottom: 8px; flex-wrap: wrap;
-  }
-  .live-prog-title {
-    display: flex; align-items: center; gap: 8px;
-    font-size: 13.5px; font-weight: 700; min-width: 0;
-  }
-  .live-prog-name {
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px;
-  }
-  .live-prog-meta {
-    display: flex; align-items: center; gap: 12px;
-    font-size: 12px; color: var(--muted); font-weight: 600;
-  }
-  .live-prog-eta { color: var(--brand); font-weight: 700; }
-  .live-prog-card.done .live-prog-eta { color: var(--ok); }
-  .prog-track {
-    width: 100%; height: 9px; border-radius: 999px;
-    background: var(--surface-soft); overflow: hidden; position: relative;
-  }
-  .prog-fill {
-    height: 100%; width: 0%; border-radius: 999px;
-    background: linear-gradient(90deg, var(--brand), #22c9b6);
-    transition: width 0.55s ease;
-    position: relative; overflow: hidden;
-  }
-  .live-prog-card.done .prog-fill { background: linear-gradient(90deg, #16a34a, #22c55e); }
-  .prog-fill::after {
-    content: ""; position: absolute; inset: 0;
-    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent);
-    transform: translateX(-100%);
-    animation: shimmer 1.8s infinite;
-  }
-  .live-prog-card.done .prog-fill::after { animation: none; display: none; }
-  @keyframes shimmer { 100% { transform: translateX(100%); } }
-  .prog-steps {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-top: 9px; gap: 8px; font-size: 11.5px; color: var(--muted);
-  }
-  .prog-step-list { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .prog-step { display: inline-flex; align-items: center; gap: 5px; opacity: 0.55; }
-  .prog-step.done { opacity: 0.9; color: var(--ok); font-weight: 600; }
-  .prog-step.now { opacity: 1; color: var(--brand); font-weight: 700; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="drop-overlay" id="dropOverlay">
@@ -498,6 +12,7 @@
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
 
+<!-- Confirmation Modal -->
 <div class="modal-backdrop" id="confirmModal" onclick="if(event.target===this) closeModal()">
   <div class="modal">
     <h3 id="modalTitle">确认同步删除该项目？</h3>
@@ -510,13 +25,27 @@
   </div>
 </div>
 
+<!-- Flashcard Preview & Single-Card Delete Modal -->
+<div class="modal-backdrop" id="cardPreviewModal" onclick="if(event.target===this) closeCardPreview()">
+  <div class="modal modal-wide">
+    <div class="card-head" style="margin-bottom:4px;">
+      <div>
+        <h3 id="cardPreviewTitle" style="margin:0;">卡片预览</h3>
+        <p id="cardPreviewSub" style="margin:2px 0 0;font-size:12px;color:var(--muted);"></p>
+      </div>
+      <button class="btn btn-sm" onclick="closeCardPreview()">关闭</button>
+    </div>
+    <div class="card-preview-body" id="cardPreviewBody"></div>
+  </div>
+</div>
+
 <div class="shell">
   <aside class="sidebar">
     <div class="logo">
       <div class="logo-badge">SI</div>
       <div class="logo-text">
         <h1>StudyInbox</h1>
-        <span>Antigravity Gemini 驱动</span>
+        <span id="sidebarEngineTag">AI 学习聚合工作台</span>
       </div>
     </div>
 
@@ -571,13 +100,14 @@
 
       <div class="stat-card">
         <div class="stat-meta">
-          <span class="stat-label">今日 AI 次数 · 模型</span>
+          <span class="stat-label">今日 AI 次数 · 引擎</span>
           <span class="stat-value" id="usageVal">-- / --</span>
         </div>
-        <button class="btn btn-sm" id="quotaBtn" onclick="checkQuota()">查余量</button>
+        <button class="btn btn-sm" id="quotaBtn" onclick="checkQuota()">查状态</button>
       </div>
     </header>
 
+    <!-- Cross-page Live Progress & ETA Card -->
     <div class="live-prog-wrap" id="liveProgWrap">
       <div class="live-prog-card" id="liveProgCard">
         <div class="live-prog-top">
@@ -598,7 +128,7 @@
             <span class="prog-step" data-s="prep">① 提取 / 转写</span>
             <span class="prog-step" data-s="generate">② AI 初稿生成</span>
             <span class="prog-step" data-s="audit">③ AI 复核校验</span>
-            <span class="prog-step" data-s="anki">④ MP3 · 导图 · AnkiWeb同步</span>
+            <span class="prog-step" data-s="anki">④ 语音 · 导图 · AnkiWeb同步</span>
           </div>
           <span id="liveProgDetail"></span>
         </div>
@@ -608,6 +138,14 @@
     <div class="content">
       <!-- Page 1: Feed -->
       <section class="page active" id="page-feed">
+        <div class="cat-bar">
+          <div class="cat-bar-left">
+            <span>🗂️ 本次投喂归类目录：</span>
+            <select id="feedCategory" style="padding:5px 10px;font-size:12.5px;min-width:170px;" onchange="onCategoryChanged()"></select>
+          </div>
+          <span style="font-size:12px;color:var(--muted);">笔记与 Anki 牌组将按所选分类自动归档到对应子目录</span>
+        </div>
+
         <div class="feed-grid">
           <div class="card">
             <div class="card-head">
@@ -635,11 +173,11 @@
           <div class="card" style="display:flex;flex-direction:column;">
             <div class="card-head">
               <div>
-                <h2>B站 / YouTube 课程链接</h2>
-                <p>直接粘贴分享文案或视频网址，每行一条，自动去重识别</p>
+                <h2>课程 / arXiv 论文 / 网页文章链接</h2>
+                <p>支持 B站、YouTube、arXiv 论文（自动下 PDF）与技术博客网页，每行一条</p>
               </div>
             </div>
-            <textarea class="link-box" id="linkInput" placeholder="示例：&#10;https://www.bilibili.com/video/BVxxxxxxxx/?p=1&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx&#10;&#10;支持直接粘贴带标题的 B站分享文案，会自动提取链接"></textarea>
+            <textarea class="link-box" id="linkInput" placeholder="示例：&#10;https://www.bilibili.com/video/BVxxxxxxxx/?p=1&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx&#10;https://arxiv.org/abs/1706.03762&#10;https://example.com/tech-article"></textarea>
             <div class="bili-parts-bar" id="biliPartsBar">
               <span style="font-weight:700;color:var(--text);">B站分P批量</span>
               <span>P</span>
@@ -651,11 +189,11 @@
               <span id="biliPartsInfo" style="margin-left:auto;font-size:11.5px;"></span>
             </div>
             <div class="link-preview" id="linkPreview">
-              <span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>
+              <span style="font-size:12px;color:var(--muted);">等待粘贴 B站、YouTube、arXiv 或网页链接…</span>
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
               <button class="btn btn-sm" onclick="clearLinks()">清空</button>
-              <button class="btn btn-primary" id="submitLinksBtn" onclick="submitLinks()">立即投放课程</button>
+              <button class="btn btn-primary" id="submitLinksBtn" onclick="submitLinks()">立即投放链接</button>
             </div>
           </div>
         </div>
@@ -664,7 +202,7 @@
           <div class="card-head">
             <div>
               <h2>收件夹当前文件</h2>
-              <p>已投放进 AI收件夹 的原始资料（后台会自动扫描并跳过已完成的重复文件）</p>
+              <p>已投放进 AI收件夹 的原始资料（后台自动扫描并跳过已完成的重复文件）</p>
             </div>
             <div class="head-tools">
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllInbox" onchange="toggleSelectAll('inbox', this.checked)">全选</label>
@@ -685,8 +223,8 @@
         <div class="card">
           <div class="card-head">
             <div>
-              <h2>已处理与进行中的学习资料</h2>
-              <p>勾选多条后可一键批量同步删除 Obsidian 讲义、Anki 卡片与 AnkiWeb</p>
+              <h2>已处理与进行中的学习成果</h2>
+              <p>支持预览/单删卡片、直达 Obsidian 讲义与导图、以及多选批量同步删除</p>
             </div>
             <div class="head-tools">
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllProgress" onchange="toggleSelectAll('progress', this.checked)">全选</label>
@@ -694,21 +232,51 @@
               <button class="btn btn-sm" onclick="refreshState(true)">刷新状态</button>
             </div>
           </div>
+          <div class="filter-bar">
+            <input class="search-input" id="progressSearch" type="text" placeholder="搜索标题、文件名或分类…" oninput="renderProgressList()">
+            <button class="filter-chip active" data-filter="all" onclick="setProgressFilter('all', this)">全部</button>
+            <button class="filter-chip" data-filter="doc" onclick="setProgressFilter('doc', this)">文档/图片</button>
+            <button class="filter-chip" data-filter="video" onclick="setProgressFilter('video', this)">B站/YouTube</button>
+            <button class="filter-chip" data-filter="web" onclick="setProgressFilter('web', this)">论文/网页</button>
+          </div>
           <div class="list" id="progressList">
             <div class="empty">暂无处理记录</div>
           </div>
         </div>
       </section>
 
-      <!-- Page 3: Drills -->
+      <!-- Page 3: Drills & Weak Stats -->
       <section class="page" id="page-drills">
+        <div class="stats-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>近 30 天薄弱课程排行</h2>
+                <p id="weakStatsSub">统计 Anki 中「重来（Again）」高频失分牌组</p>
+              </div>
+              <button class="btn btn-sm" onclick="loadWeakStats()">刷新统计</button>
+            </div>
+            <div id="weakDeckBars"><div class="empty" style="padding:14px;">加载中…</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>高频遗忘知识点 Top 6</h2>
+                <p>考前优先回看这些高频按「重来」的卡片</p>
+              </div>
+            </div>
+            <div id="weakTopCards" class="list"><div class="empty" style="padding:14px;">暂无统计</div></div>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div>
               <h2>错题自动强化记录</h2>
-              <p>在 Anki 的「AI学习」中点过「重来（Again）」的卡片，空闲时约每 10 分钟自动生成英文变式练习</p>
+              <p>手机刷完同步到电脑 Anki 后，可点「立即扫描错题」立刻生成变式练习</p>
             </div>
             <div class="head-tools">
+              <button class="btn btn-sm btn-primary" id="scanDrillsBtn" onclick="scanDrillsNow()">🔍 立即扫描错题</button>
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllDrills" onchange="toggleSelectAll('drills', this.checked)">全选</label>
               <button class="btn btn-sm btn-danger" id="batchDelDrillsBtn" style="display:none;" onclick="promptBatchDeleteDrills()">批量删除 (0)</button>
               <button class="btn btn-sm" onclick="openFolder('notes')">打开讲义目录</button>
@@ -726,9 +294,12 @@
           <div class="card-head">
             <div>
               <h2>后台实时日志（watcher.log）</h2>
-              <p>通过本工作台启动的后台进程输出会实时记录在这里</p>
+              <p>自动去重离线刷屏并保留最新 500 行记录</p>
             </div>
-            <button class="btn btn-sm" onclick="refreshLogs()">刷新日志</button>
+            <div class="head-tools">
+              <button class="btn btn-sm btn-danger" onclick="clearLogs()">清空日志</button>
+              <button class="btn btn-sm" onclick="refreshLogs()">刷新日志</button>
+            </div>
           </div>
           <div class="log-box" id="watcherLogBox">暂无日志</div>
         </div>
@@ -736,7 +307,7 @@
           <div class="card-head">
             <div>
               <h2 style="color:var(--err);">最近一次 AI 调用错误</h2>
-              <p>local-state/last_ai_error.log</p>
+              <p>local-state/last_ai_error.log（后续 AI 调用成功后自动清除）</p>
             </div>
           </div>
           <div class="log-box" id="aiErrBox" style="height:160px;"></div>
@@ -747,30 +318,84 @@
       <section class="page" id="page-settings">
         <div class="form-grid">
           <div class="card">
-            <div class="card-head"><div><h2>AI 与额度设置</h2><p>修改后点击保存会自动应用到后台</p></div></div>
+            <div class="card-head">
+              <div><h2>AI 后端与学习画像</h2><p>支持多 AI 后端切换与自定义学科/制卡语言</p></div>
+              <button class="btn btn-sm" id="testProviderBtn" onclick="testProvider()">测试连接</button>
+            </div>
+
             <div class="field">
+              <label for="setProvider">AI 后端引擎</label>
+              <select id="setProvider" onchange="syncProviderUI()"></select>
+            </div>
+
+            <div class="field" id="agyModelField">
               <label for="setModel">Antigravity Gemini 模型</label>
               <select id="setModel"></select>
-              <small>Medium 速度与准确率最均衡；遇到复杂推导可切换 High</small>
             </div>
+
+            <div id="customProviderBox" class="sub-box" style="display:none;">
+              <div class="field" id="apiBaseField">
+                <label for="setApiBase">API Base URL</label>
+                <input class="input" id="setApiBase" type="text" placeholder="例如 https://api.deepseek.com/v1">
+              </div>
+              <div class="field" id="apiKeyField">
+                <label for="setApiKey">API Key</label>
+                <input class="input" id="setApiKey" type="password" placeholder="sk-...">
+              </div>
+              <div class="field" id="ollamaUrlField" style="display:none;">
+                <label for="setOllamaUrl">Ollama 服务地址</label>
+                <input class="input" id="setOllamaUrl" type="text" placeholder="http://127.0.0.1:11434">
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="setCustomModel">模型名称</label>
+                <input class="input" id="setCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+              </div>
+            </div>
+
             <div class="field">
+              <label>快捷学科预设（点击一键填充下方画像与语言）</label>
+              <div class="preset-row" id="presetButtons"></div>
+            </div>
+
+            <div class="field">
+              <label for="setPersona">学习者学科画像</label>
+              <textarea class="input" id="setPersona" rows="2" placeholder="例如：高校理工科学生，注重概念辨析、公式适用条件与核心推导"></textarea>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="field">
+                <label for="setCardLang">制卡语言模式</label>
+                <select id="setCardLang">
+                  <option value="en_exam">全英文考试（英问英答+中文解析）</option>
+                  <option value="bilingual">中英双语（保留关键英文术语）</option>
+                  <option value="zh">纯中文精读与复习</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="setCardType">Anki 卡片模板模式</label>
+                <select id="setCardType">
+                  <option value="basic">问答题（正面提问 / 背面答案）</option>
+                  <option value="cloze">填空题（Cloze {{c1::...}} 挖空）</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field" style="margin-bottom:4px;">
               <label for="setDaily">每日 AI 请求上限（0 表示不限）</label>
               <input class="input" id="setDaily" type="number" min="0" max="999" value="12">
-              <small>每批 8 页或 8 个视频片段约消耗 2 次，每张错题消耗 2 次</small>
             </div>
             <div class="field" style="margin-bottom:0;">
-              <label>当前连接信息</label>
               <small id="connInfo">--</small>
             </div>
           </div>
 
           <div class="card">
-            <div class="card-head"><div><h2>功能与语音开关</h2><p>按需开启模块，支持 Edge 神经语音自然美音/英音</p></div></div>
+            <div class="card-head"><div><h2>语音、桌面通知与模块开关</h2><p>按需开启模块，保存后自动生效</p></div></div>
             <div class="toggle-row">
               <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">给 Anki 卡片正反面自动合成英文朗读音频</div></div>
               <label class="switch"><input type="checkbox" id="setSpeech" onchange="syncTtsControls()"><span class="slider"></span></label>
             </div>
-            <div id="ttsSubBox" style="padding:10px 12px;margin:6px 0 8px;border-radius:10px;background:var(--row-bg);border:1px solid var(--border);">
+            <div id="ttsSubBox" class="sub-box">
               <div class="field" style="margin-bottom:10px;">
                 <label for="setTtsEngine">语音引擎</label>
                 <select id="setTtsEngine" onchange="syncTtsControls()"></select>
@@ -779,7 +404,7 @@
                 <label for="setTtsVoice">Edge 神经语音音色</label>
                 <select id="setTtsVoice"></select>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;">
                   <input type="checkbox" class="row-check" id="setSpeechEnOnly">仅对英文卡片配音（跳过纯中文卡）
                 </label>
@@ -787,7 +412,7 @@
               </div>
             </div>
             <div class="toggle-row">
-              <div><div class="t-title">错题自动强化</div><div class="t-sub">扫描「重来」卡片并生成英文变式练习</div></div>
+              <div><div class="t-title">错题自动强化</div><div class="t-sub">扫描「重来」卡片并生成迁移变式练习</div></div>
               <label class="switch"><input type="checkbox" id="setPractice"><span class="slider"></span></label>
             </div>
             <div class="toggle-row">
@@ -797,6 +422,14 @@
             <div class="toggle-row">
               <div><div class="t-title">AnkiWeb 自动同步</div><div class="t-sub">每次制卡入库后自动同步到手机端</div></div>
               <label class="switch"><input type="checkbox" id="setCloud"><span class="slider"></span></label>
+            </div>
+            <div class="toggle-row">
+              <div><div class="t-title">任务完成桌面通知（Toast）</div><div class="t-sub">课件或视频全部处理完成时右下角弹窗提醒</div></div>
+              <label class="switch"><input type="checkbox" id="setToast"><span class="slider"></span></label>
+            </div>
+            <div class="toggle-row">
+              <div><div class="t-title">关闭窗口时最小化到系统托盘</div><div class="t-sub">开启后点关闭按钮隐藏至右下角托盘图标，右键可退出</div></div>
+              <label class="switch"><input type="checkbox" id="setTray"><span class="slider"></span></label>
             </div>
           </div>
         </div>
@@ -808,849 +441,6 @@
   </main>
 </div>
 
-<script>
-let STATE = null;
-let settingsLoaded = false;
-let themeLoaded = false;
-let dragDepth = 0;
-let liveProgSnapshot = null;
-let liveProgRecvAt = 0;
-let pollHandle = null;
-const selectedInbox = new Set();
-const selectedItems = new Set();
-const selectedDrills = new Set();
-
-function syncSelectionUI() {
-  const inboxTotal = STATE ? STATE.inbox_files.length : 0;
-  const itemsTotal = STATE ? STATE.items.length : 0;
-  const drillsTotal = STATE ? STATE.drills.items.length : 0;
-
-  const cbInbox = document.getElementById("checkAllInbox");
-  const btnInbox = document.getElementById("batchDelInboxBtn");
-  cbInbox.checked = inboxTotal > 0 && selectedInbox.size === inboxTotal;
-  cbInbox.indeterminate = selectedInbox.size > 0 && selectedInbox.size < inboxTotal;
-  btnInbox.style.display = selectedInbox.size > 0 ? "inline-flex" : "none";
-  btnInbox.textContent = `批量移除 (${selectedInbox.size})`;
-
-  const cbProg = document.getElementById("checkAllProgress");
-  const btnProg = document.getElementById("batchDelProgressBtn");
-  cbProg.checked = itemsTotal > 0 && selectedItems.size === itemsTotal;
-  cbProg.indeterminate = selectedItems.size > 0 && selectedItems.size < itemsTotal;
-  btnProg.style.display = selectedItems.size > 0 ? "inline-flex" : "none";
-  btnProg.textContent = `批量同步删除 (${selectedItems.size})`;
-
-  const cbDrills = document.getElementById("checkAllDrills");
-  const btnDrills = document.getElementById("batchDelDrillsBtn");
-  cbDrills.checked = drillsTotal > 0 && selectedDrills.size === drillsTotal;
-  cbDrills.indeterminate = selectedDrills.size > 0 && selectedDrills.size < drillsTotal;
-  btnDrills.style.display = selectedDrills.size > 0 ? "inline-flex" : "none";
-  btnDrills.textContent = `批量删除 (${selectedDrills.size})`;
-}
-
-function toggleSelectOne(kind, checkbox) {
-  const val = decodeURIComponent(checkbox.dataset.val);
-  const set = kind === "progress" ? selectedItems : (kind === "drills" ? selectedDrills : selectedInbox);
-  if (checkbox.checked) set.add(val);
-  else set.delete(val);
-  const row = checkbox.closest(".row");
-  if (row) row.classList.toggle("selected", checkbox.checked);
-  syncSelectionUI();
-}
-
-function toggleSelectAll(kind, checked) {
-  if (!STATE) return;
-  if (kind === "progress") {
-    selectedItems.clear();
-    if (checked) STATE.items.forEach(it => selectedItems.add(it.id));
-  } else if (kind === "drills") {
-    selectedDrills.clear();
-    if (checked) STATE.drills.items.forEach(d => selectedDrills.add(d.id));
-  } else {
-    selectedInbox.clear();
-    if (checked) STATE.inbox_files.forEach(f => selectedInbox.add(f.name));
-  }
-  renderState(STATE);
-}
-
-function api() {
-  if (!window.pywebview || !window.pywebview.api) {
-    throw new Error("桌面桥接尚未就绪，请稍候 1 秒重试");
-  }
-  return window.pywebview.api;
-}
-
-function toast(msg, type = "") {
-  const wrap = document.getElementById("toastWrap");
-  const el = document.createElement("div");
-  el.className = "toast " + type;
-  el.textContent = msg;
-  wrap.appendChild(el);
-  setTimeout(() => { el.style.opacity = "0"; setTimeout(() => el.remove(), 220); }, 4500);
-}
-
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
-}
-
-function applyThemeUI(theme) {
-  const t = theme === "light" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", t);
-  document.getElementById("themeBtnLight").classList.toggle("active", t === "light");
-  document.getElementById("themeBtnDark").classList.toggle("active", t === "dark");
-  try { localStorage.setItem("studyinbox_theme", t); } catch (_) {}
-}
-
-async function changeTheme(theme) {
-  applyThemeUI(theme);
-  try {
-    await api().set_theme(theme);
-  } catch (e) {
-    toast("切换主题失败：" + e, "err");
-  }
-}
-
-// Initialize theme from localStorage immediately to prevent flash
-try {
-  const saved = localStorage.getItem("studyinbox_theme");
-  if (saved === "light" || saved === "dark") applyThemeUI(saved);
-} catch (_) {}
-
-function switchPage(id) {
-  document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === id));
-  document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + id));
-  if (id === "logs") refreshLogs();
-}
-
-const KIND_ICON = { document: "📄", image: "🖼️", media: "🎬", subtitle: "💬", links: "🔗", youtube: "▶️", bilibili: "📺", processing: "⏳", other: "📎" };
-const STATUS_LABEL = { done: ["已完成", "done"], processing: ["处理中", "processing"], syncing: ["待入库同步", "syncing"], queued: ["排队中", "queued"], unsupported: ["不支持", "err"], empty_links: ["无有效链接", "err"] };
-
-function renderState(s) {
-  STATE = s;
-  if (!themeLoaded && s.theme) {
-    applyThemeUI(s.theme);
-    themeLoaded = true;
-  }
-
-  const wVal = document.getElementById("watcherVal");
-  const wBtn = document.getElementById("watcherBtn");
-  if (s.watcher_running) {
-    wVal.innerHTML = '<span class="dot ok"></span>运行中 · 监控收件夹';
-    wBtn.textContent = "停止";
-    wBtn.className = "btn btn-sm btn-danger";
-  } else {
-    wVal.innerHTML = '<span class="dot err"></span>已暂停';
-    wBtn.textContent = "启动";
-    wBtn.className = "btn btn-sm btn-primary";
-  }
-
-  const aVal = document.getElementById("ankiVal");
-  const aBtn = document.getElementById("ankiBtn");
-  if (s.anki.connected) {
-    aVal.innerHTML = `<span class="dot ok"></span>${esc(s.anki.profile)} · ${s.anki.study_notes}卡 / ${s.anki.drill_notes}错题`;
-    aBtn.textContent = "同步";
-    aBtn.className = "btn btn-sm";
-  } else {
-    aVal.innerHTML = '<span class="dot err"></span>Anki 未启动';
-    aBtn.textContent = "启动 Anki";
-    aBtn.className = "btn btn-sm btn-primary";
-  }
-
-  const lim = s.usage.limit === 0 ? "不限" : s.usage.limit;
-  const shortModel = (s.config.ai_model || "gemini-4-neon-medium").replace("gemini-4-", "");
-  document.getElementById("usageVal").textContent = `${s.usage.used} / ${lim} · ${shortModel}`;
-
-  document.getElementById("navProgressBadge").textContent = s.items.length;
-  document.getElementById("navDrillBadge").textContent = s.drills.done;
-
-  const logBar = document.getElementById("lastLogBar");
-  if (s.last_log) {
-    logBar.style.display = "block";
-    logBar.textContent = "后台最新动态：" + s.last_log;
-  } else {
-    logBar.style.display = "none";
-  }
-
-  liveProgSnapshot = s.live_progress || null;
-  liveProgRecvAt = Date.now() / 1000;
-  tickLiveProgress();
-  scheduleNextPoll(!!(liveProgSnapshot && liveProgSnapshot.active));
-
-  // Prune stale selections when items are removed
-  const validInbox = new Set(s.inbox_files.map(f => f.name));
-  for (const v of [...selectedInbox]) if (!validInbox.has(v)) selectedInbox.delete(v);
-  const validItems = new Set(s.items.map(it => it.id));
-  for (const v of [...selectedItems]) if (!validItems.has(v)) selectedItems.delete(v);
-  const validDrills = new Set(s.drills.items.map(d => d.id));
-  for (const v of [...selectedDrills]) if (!validDrills.has(v)) selectedDrills.delete(v);
-
-  const inboxEl = document.getElementById("inboxList");
-  if (!s.inbox_files.length) {
-    inboxEl.innerHTML = '<div class="empty">AI收件夹目前是空的，把课件拖到上方区域就能开始学习！</div>';
-  } else {
-    inboxEl.innerHTML = s.inbox_files.map(f => {
-      const [lbl, cls] = STATUS_LABEL[f.status] || [f.status, "queued"];
-      const checked = selectedInbox.has(f.name);
-      return `<div class="row ${checked ? 'selected' : ''}">
-        <input type="checkbox" class="row-check" data-val="${encodeURIComponent(f.name)}" ${checked ? 'checked' : ''} onchange="toggleSelectOne('inbox', this)">
-        <div class="row-icon">${KIND_ICON[f.kind] || "📎"}</div>
-        <div class="row-main">
-          <div class="row-title">${esc(f.name)}</div>
-          <div class="row-sub">${esc(f.size)} · 更新于 ${esc(f.mtime)}</div>
-        </div>
-        <div class="row-actions">
-          <span class="pill ${cls}">${lbl}</span>
-          <button class="btn btn-sm btn-danger" data-name="${encodeURIComponent(f.name)}" onclick="promptDeleteInbox(this)">移除</button>
-        </div>
-      </div>`;
-    }).join("");
-  }
-
-  const progEl = document.getElementById("progressList");
-  if (!s.items.length) {
-    progEl.innerHTML = '<div class="empty">还没有处理记录，去「投喂资料」放一份课件或视频链接吧。</div>';
-  } else {
-    progEl.innerHTML = s.items.map(it => {
-      const [lbl, cls] = STATUS_LABEL[it.status] || [it.status, "queued"];
-      const unit = it.range ? `${it.mode} · ${it.range}` : `第 ${it.end}/${it.total} 页`;
-      const checked = selectedItems.has(it.id);
-      const btns = [];
-      if (it.md_rel) btns.push(`<button class="btn btn-sm btn-primary" data-obsidian="${encodeURIComponent(it.md_rel)}" onclick="openObsidianBtn(this)">打开讲义</button>`);
-      if (it.cv_rel) btns.push(`<button class="btn btn-sm" data-obsidian="${encodeURIComponent(it.cv_rel)}" onclick="openObsidianBtn(this)">打开导图</button>`);
-      if (it.source_url) btns.push(`<button class="btn btn-sm" data-url="${encodeURIComponent(it.source_url)}" onclick="openUrlBtn(this)">原课</button>`);
-      btns.push(`<button class="btn btn-sm btn-danger" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="promptDeleteItem(this)">删除</button>`);
-      return `<div class="row ${checked ? 'selected' : ''}">
-        <input type="checkbox" class="row-check" data-val="${encodeURIComponent(it.id)}" ${checked ? 'checked' : ''} onchange="toggleSelectOne('progress', this)">
-        <div class="row-icon">${KIND_ICON[it.kind] || "📚"}</div>
-        <div class="row-main">
-          <div class="row-title">${esc(it.title)}</div>
-          <div class="row-sub">${esc(it.filename)} · ${esc(unit)} · Anki 卡片 ${it.cards_done}/${it.cards_total}</div>
-        </div>
-        <div class="row-actions">
-          <span class="pill ${cls}">${lbl}</span>
-          ${btns.join("")}
-        </div>
-      </div>`;
-    }).join("");
-  }
-
-  const drillEl = document.getElementById("drillList");
-  if (!s.drills.items.length) {
-    drillEl.innerHTML = '<div class="empty">还没有错题强化记录。在 Anki 刷「AI学习」卡时点「重来」就会自动触发。</div>';
-  } else {
-    drillEl.innerHTML = s.drills.items.map(d => {
-      const checked = selectedDrills.has(d.id);
-      const btn = d.md_rel ? `<button class="btn btn-sm btn-primary" data-obsidian="${encodeURIComponent(d.md_rel)}" onclick="openObsidianBtn(this)">打开错题讲义</button>` : "";
-      const del = `<button class="btn btn-sm btn-danger" data-id="${encodeURIComponent(d.id)}" data-title="${encodeURIComponent(d.title)}" onclick="promptDeleteDrill(this)">删除</button>`;
-      return `<div class="row ${checked ? 'selected' : ''}">
-        <input type="checkbox" class="row-check" data-val="${encodeURIComponent(d.id)}" ${checked ? 'checked' : ''} onchange="toggleSelectOne('drills', this)">
-        <div class="row-icon">🎯</div>
-        <div class="row-main">
-          <div class="row-title">${esc(d.title)}（${d.cards_done}/${d.cards_total} 张强化卡）</div>
-          <div class="row-sub">原题：${esc(d.original)} · 来源：${esc(d.filename)} ${esc(d.range)}</div>
-        </div>
-        <div class="row-actions">${btn}${del}</div>
-      </div>`;
-    }).join("");
-  }
-  syncSelectionUI();
-
-  if (!settingsLoaded) {
-    const sel = document.getElementById("setModel");
-    sel.innerHTML = s.models.map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
-    const curModel = s.config.ai_model || "gemini-4-neon-medium";
-    if (!s.models.some(m => m.id === curModel)) {
-      sel.innerHTML += `<option value="${esc(curModel)}">${esc(curModel)}</option>`;
-    }
-    sel.value = curModel;
-    document.getElementById("setDaily").value = s.config.daily ?? 12;
-    document.getElementById("setSpeech").checked = !!s.config.speech;
-    const engSel = document.getElementById("setTtsEngine");
-    engSel.innerHTML = (s.tts_engines || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
-    engSel.value = s.config.tts_engine || "edge";
-    const voiceSel = document.getElementById("setTtsVoice");
-    voiceSel.innerHTML = (s.tts_voices || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
-    voiceSel.value = s.config.tts_voice || "en-US-JennyNeural";
-    document.getElementById("setSpeechEnOnly").checked = s.config.speech_english_only !== false;
-    syncTtsControls();
-    document.getElementById("setPractice").checked = !!s.config.practice;
-    document.getElementById("setVideo").checked = !!s.config.video;
-    document.getElementById("setCloud").checked = !!s.config.cloud;
-    document.getElementById("connInfo").textContent =
-      `Obsidian 仓库：${s.config.root} ｜ Anki 用户：${s.config.profile}（${s.config.model}）`;
-    settingsLoaded = true;
-  }
-}
-
-async function refreshState(showToast = false) {
-  try {
-    const s = await api().get_state();
-    renderState(s);
-    if (showToast) toast("状态已刷新");
-  } catch (e) {
-    toast("刷新失败：" + (e.message || e), "err");
-  }
-}
-
-function handleImportResult(res) {
-  if (!res || res.cancelled) return;
-  if (!res.ok) { toast(res.error || "投放失败", "err"); return; }
-  const parts = [];
-  if (res.added.length) parts.push(`已投放 ${res.added.length} 个文件`);
-  if (res.skipped.length) parts.push(`去重跳过 ${res.skipped.length} 个`);
-  if (res.rejected.length) parts.push(`不支持 ${res.rejected.length} 个（${res.rejected[0].reason}）`);
-  if (res.auto_started) parts.push("已自动启动后台处理");
-  toast(parts.join("；") || "无新文件", res.added.length ? "ok" : "");
-  refreshState();
-}
-
-window.__onNativeDropCancel = () => {
-  dragDepth = 0;
-  document.getElementById("dropOverlay").classList.remove("show");
-  document.getElementById("dropzone").classList.remove("dragover");
-};
-
-window.__onNativeDropResult = (res) => {
-  window.__onNativeDropCancel();
-  handleImportResult(res);
-};
-
-async function pickFiles() {
-  try {
-    const res = await api().pick_files();
-    handleImportResult(res);
-  } catch (e) {
-    toast("选择文件失败：" + (e.message || e), "err");
-  }
-}
-
-let linkTimer = null;
-async function updateLinkPreview() {
-  const text = document.getElementById("linkInput").value;
-  const el = document.getElementById("linkPreview");
-  const bar = document.getElementById("biliPartsBar");
-  if (!text.trim()) {
-    el.innerHTML = '<span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>';
-    bar.classList.remove("show");
-    document.getElementById("biliPartsInfo").textContent = "";
-    return;
-  }
-  try {
-    const r = await api().parse_links(text);
-    bar.classList.toggle("show", !!r.bili_base);
-    if (!r.links.length) {
-      el.innerHTML = '<span style="font-size:12px;color:var(--err);">未识别到有效的 B站或 YouTube 单条视频链接</span>';
-    } else {
-      el.innerHTML = r.links.map(x =>
-        `<span class="link-tag ${x.done ? 'done' : ''}">${x.platform}${x.done ? ' (已处理)' : ''}</span>`
-      ).join("") + `<span style="font-size:12px;color:var(--muted);margin-left:4px;">共识别 ${r.links.length} 条</span>`;
-    }
-  } catch (_) {}
-}
-document.getElementById("linkInput").addEventListener("input", () => {
-  clearTimeout(linkTimer);
-  linkTimer = setTimeout(updateLinkPreview, 180);
-});
-
-async function inspectBiliParts() {
-  const btn = document.getElementById("checkPartsBtn");
-  const info = document.getElementById("biliPartsInfo");
-  btn.disabled = true;
-  info.textContent = "查询中…";
-  try {
-    const r = await api().inspect_bilibili_parts(document.getElementById("linkInput").value);
-    if (!r.ok) {
-      info.textContent = "";
-      toast(r.error || "查询分 P 失败", "err");
-      return;
-    }
-    info.textContent = `共 ${r.count} 集`;
-    document.getElementById("biliStartP").value = 1;
-    document.getElementById("biliEndP").value = Math.min(r.count, 5);
-    toast(`该 B站视频共 ${r.count} 集分 P（已自动预填 P1~P${Math.min(r.count, 5)}，可自行修改范围，单次上限 30 集）`, "ok");
-  } catch (e) {
-    info.textContent = "";
-    toast("查询失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function expandBiliParts() {
-  const text = document.getElementById("linkInput").value;
-  const s = parseInt(document.getElementById("biliStartP").value || "1", 10);
-  const e = parseInt(document.getElementById("biliEndP").value || "1", 10);
-  try {
-    const r = await api().expand_bilibili_parts(text, s, e);
-    if (!r.ok) { toast(r.error || "展开失败", "err"); return; }
-    document.getElementById("linkInput").value = r.urls.join("\n") + "\n";
-    toast(`已展开 P${s} ~ P${e}（共 ${r.count} 条链接），核对后点击「立即投放课程」即可`, "ok");
-    updateLinkPreview();
-  } catch (err) {
-    toast("展开失败：" + (err.message || err), "err");
-  }
-}
-
-function clearLinks() {
-  document.getElementById("linkInput").value = "";
-  document.getElementById("biliPartsBar").classList.remove("show");
-  document.getElementById("biliPartsInfo").textContent = "";
-  document.getElementById("linkPreview").innerHTML = '<span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>';
-}
-
-async function submitLinks() {
-  const text = document.getElementById("linkInput").value;
-  const btn = document.getElementById("submitLinksBtn");
-  btn.disabled = true;
-  try {
-    const r = await api().submit_links(text);
-    if (!r.ok) { toast(r.error, "err"); return; }
-    let msg = r.already ? `这 ${r.count} 条课程链接已在收件夹中` : `成功投放 ${r.count} 条课程链接！`;
-    if (r.auto_started) msg += "（已自动启动后台处理）";
-    toast(msg, "ok");
-    clearLinks();
-    refreshState();
-  } catch (e) {
-    toast("投放失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function retryWatcherNow() {
-  const btn = document.getElementById("retryNowBtn");
-  btn.disabled = true;
-  try {
-    const r = await api().restart_watcher();
-    toast(r.ok ? "已重启后台并立即开始处理队列" : (r.error || "重试失败"), r.ok ? "ok" : "err");
-    await refreshState();
-  } catch (e) {
-    toast("重试失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function toggleWatcher() {
-  const btn = document.getElementById("watcherBtn");
-  btn.disabled = true;
-  try {
-    if (!STATE) await refreshState();
-    if (STATE && STATE.watcher_running) {
-      await api().stop_watcher();
-      toast("已停止 StudyInbox 后台服务");
-    } else {
-      const r = await api().start_watcher();
-      if (!r.ok) toast(r.error, "err");
-      else toast("StudyInbox 后台已启动", "ok");
-    }
-    await refreshState();
-  } catch (e) {
-    toast("操作失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function ankiAction() {
-  const btn = document.getElementById("ankiBtn");
-  btn.disabled = true;
-  try {
-    if (!STATE) await refreshState();
-    if (!STATE || !STATE.anki.connected) {
-      const r = await api().start_anki();
-      toast(r.ok ? "正在启动 Anki，请稍候几秒…" : r.error, r.ok ? "ok" : "err");
-      setTimeout(() => refreshState(), 4000);
-    } else {
-      const r = await api().sync_anki();
-      toast(r.ok ? r.message : "同步失败：" + r.error, r.ok ? "ok" : "err");
-    }
-  } catch (e) {
-    toast("Anki 操作失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function checkQuota() {
-  const btn = document.getElementById("quotaBtn");
-  btn.disabled = true;
-  toast("正在查询 Antigravity Gemini 剩余额度…");
-  try {
-    const r = await api().check_agy_usage(true);
-    if (r.ok) toast(r.lines || "查询完成", "ok");
-    else toast("查询失败：" + r.error, "err");
-  } catch (e) {
-    toast("查询失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-function syncTtsControls() {
-  const on = document.getElementById("setSpeech").checked;
-  const eng = document.getElementById("setTtsEngine").value || "edge";
-  const box = document.getElementById("ttsSubBox");
-  box.style.opacity = on ? "1" : "0.55";
-  document.getElementById("ttsVoiceField").style.display = eng === "edge" ? "flex" : "none";
-}
-
-let previewAudioObj = null;
-async function previewTts() {
-  const btn = document.getElementById("previewTtsBtn");
-  const engine = document.getElementById("setTtsEngine").value || "edge";
-  const voice = document.getElementById("setTtsVoice").value || "en-US-JennyNeural";
-  btn.disabled = true;
-  btn.textContent = "生成中…";
-  try {
-    const r = await api().preview_tts(engine, voice);
-    if (!r.ok) { toast(r.error || "试听失败", "err"); return; }
-    if (previewAudioObj) previewAudioObj.pause();
-    previewAudioObj = new Audio(r.audio_uri);
-    previewAudioObj.play().catch(() => {});
-    const note = (engine === "edge" && r.actual_engine === "sapi")
-      ? "Edge 网络暂不可用，已自动降级使用本地 SAPI 播放"
-      : `正在试听：${r.actual_engine === "edge" ? voice : "Windows 本地 SAPI"}`;
-    toast(note, "ok");
-  } catch (e) {
-    toast("试听失败：" + (e.message || e), "err");
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "🔊 试听当前音色";
-  }
-}
-
-async function saveSettings() {
-  try {
-    const patch = {
-      ai_model: document.getElementById("setModel").value,
-      daily: parseInt(document.getElementById("setDaily").value || "12", 10),
-      speech: document.getElementById("setSpeech").checked,
-      tts_engine: document.getElementById("setTtsEngine").value,
-      tts_voice: document.getElementById("setTtsVoice").value,
-      speech_english_only: document.getElementById("setSpeechEnOnly").checked,
-      practice: document.getElementById("setPractice").checked,
-      video: document.getElementById("setVideo").checked,
-      cloud: document.getElementById("setCloud").checked,
-    };
-    const r = await api().save_settings(patch, true);
-    if (!r.ok) { toast(r.error, "err"); return; }
-    toast(r.restarted ? "设置已保存并自动重启后台生效" : "设置已保存", "ok");
-    settingsLoaded = false;
-    refreshState();
-  } catch (e) {
-    toast("保存失败：" + (e.message || e), "err");
-  }
-}
-
-async function refreshLogs() {
-  try {
-    const r = await api().get_logs();
-    const box = document.getElementById("watcherLogBox");
-    box.textContent = r.watcher_log || "暂无日志（后台由本工作台启动后会在此实时记录运行日志）";
-    box.scrollTop = box.scrollHeight;
-    const errCard = document.getElementById("aiErrCard");
-    if (r.ai_error) {
-      errCard.style.display = "block";
-      document.getElementById("aiErrBox").textContent = r.ai_error;
-    } else {
-      errCard.style.display = "none";
-    }
-  } catch (e) {
-    toast("读取日志失败：" + (e.message || e), "err");
-  }
-}
-
-async function openFolder(w) {
-  try {
-    const r = await api().open_folder(w);
-    if (!r.ok) toast(r.error || "打开失败", "err");
-  } catch (e) { toast("打开目录失败：" + (e.message || e), "err"); }
-}
-async function openInObsidian(rel) {
-  try { await api().open_in_obsidian(rel); }
-  catch (e) { toast("打开 Obsidian 失败：" + (e.message || e), "err"); }
-}
-function openObsidianBtn(btn) { openInObsidian(decodeURIComponent(btn.dataset.obsidian)); }
-async function openUrlBtn(btn) {
-  try { await api().open_url(decodeURIComponent(btn.dataset.url)); }
-  catch (e) { toast("打开链接失败：" + (e.message || e), "err"); }
-}
-
-let pendingModalAction = null;
-function openModal(title, targetText, bullets, confirmLabel, onConfirm) {
-  document.getElementById("modalTitle").textContent = title;
-  document.getElementById("modalTarget").textContent = targetText;
-  document.getElementById("modalDesc").innerHTML = bullets.map(b => `<li>${esc(b)}</li>`).join("");
-  const cBtn = document.getElementById("modalConfirmBtn");
-  cBtn.textContent = confirmLabel || "确认删除";
-  cBtn.disabled = false;
-  document.getElementById("modalCancelBtn").disabled = false;
-  pendingModalAction = onConfirm;
-  document.getElementById("confirmModal").classList.add("show");
-}
-function closeModal() {
-  document.getElementById("confirmModal").classList.remove("show");
-  pendingModalAction = null;
-}
-async function runModalConfirm() {
-  if (!pendingModalAction) return;
-  const cBtn = document.getElementById("modalConfirmBtn");
-  const cancelBtn = document.getElementById("modalCancelBtn");
-  cBtn.disabled = true;
-  cancelBtn.disabled = true;
-  cBtn.textContent = "正在同步删除…";
-  try {
-    await pendingModalAction();
-    closeModal();
-  } catch (e) {
-    toast("删除失败：" + (e.message || e), "err");
-    cBtn.disabled = false;
-    cancelBtn.disabled = false;
-    cBtn.textContent = "确认同步删除";
-  }
-}
-
-function promptDeleteItem(btn) {
-  const id = decodeURIComponent(btn.dataset.id);
-  const title = decodeURIComponent(btn.dataset.title);
-  openModal(
-    "确认同步删除整个学习项目？",
-    title,
-    [
-      "删除 Obsidian 中该项目的微课讲义、Canvas 思维导图及关联错题讲义",
-      "删除 Anki 对应子牌组（AI学习 / AI错题强化）与全部卡片，并立即同步至 AnkiWeb",
-      "移除 AI收件夹中对应的源文件或课程链接，防止后台重复生成",
-      "不会影响你原有的其他笔记、牌组和学习记录"
-    ],
-    "确认同步删除",
-    async () => {
-      const r = await api().delete_item(id);
-      if (!r.ok) { toast(r.error || "删除失败", "err"); return; }
-      let msg = `已删除项目（Anki 删除 ${r.deleted_notes} 张卡、Obsidian 删除 ${r.removed_obsidian.length} 项）`;
-      msg += r.ankiweb_synced ? "，已同步至 AnkiWeb" : `（AnkiWeb 同步未完成：${r.sync_error}）`;
-      toast(msg, r.ankiweb_synced ? "ok" : "err");
-      await refreshState();
-    }
-  );
-}
-
-function promptDeleteDrill(btn) {
-  const id = decodeURIComponent(btn.dataset.id);
-  const title = decodeURIComponent(btn.dataset.title);
-  openModal(
-    "确认同步删除该条错题强化？",
-    title,
-    [
-      "删除 Anki「AI错题强化」中该批强化卡片，并立即同步至 AnkiWeb",
-      "删除 Obsidian「AI学习笔记/错题强化」中对应的讲义文件",
-      "原学习卡片和原学习记录完全保留"
-    ],
-    "确认删除强化题",
-    async () => {
-      const r = await api().delete_drill(id);
-      if (!r.ok) { toast(r.error || "删除失败", "err"); return; }
-      let msg = `已删除 ${r.deleted_notes} 张错题强化卡与讲义`;
-      msg += r.ankiweb_synced ? "，已同步至 AnkiWeb" : `（AnkiWeb 同步未完成：${r.sync_error}）`;
-      toast(msg, r.ankiweb_synced ? "ok" : "err");
-      await refreshState();
-    }
-  );
-}
-
-function promptDeleteInbox(btn) {
-  const name = decodeURIComponent(btn.dataset.name);
-  openModal(
-    "从 AI收件夹移除该文件？",
-    name,
-    [
-      "仅删除 Obsidian AI收件夹中的这个原始文件/链接清单",
-      "若该文件已经生成过笔记和卡片，如需一并删除请到「学习成果」页点删除"
-    ],
-    "确认移除",
-    async () => {
-      const r = await api().delete_inbox_file(name);
-      if (!r.ok) { toast(r.error || "移除失败", "err"); return; }
-      selectedInbox.delete(name);
-      toast(`已从 AI收件夹移除：${r.filename}`, "ok");
-      await refreshState();
-    }
-  );
-}
-
-function promptBatchDeleteItems() {
-  const ids = [...selectedItems];
-  if (!ids.length) return;
-  const titles = (STATE?.items || []).filter(it => selectedItems.has(it.id)).map(it => it.title);
-  const preview = titles.slice(0, 4).join("、") + (titles.length > 4 ? ` 等共 ${titles.length} 项` : "");
-  openModal(
-    `确认批量同步删除 ${ids.length} 个学习项目？`,
-    preview,
-    [
-      `同步删除这 ${ids.length} 个项目在 Obsidian 中的全部讲义、Canvas 导图及关联错题讲义`,
-      "删除 Anki 对应子牌组（AI学习 / AI错题强化）与全部卡片，并合并执行一次 AnkiWeb 同步",
-      "同步移除 AI收件夹中对应的源文件或课程链接，防止后台重新处理",
-      "不会影响你原有的其他笔记、牌组和学习记录"
-    ],
-    `确认同步删除 (${ids.length})`,
-    async () => {
-      const r = await api().delete_items(ids);
-      if (!r.ok) { toast(r.error || "批量删除失败", "err"); return; }
-      ids.forEach(id => selectedItems.delete(id));
-      let msg = `已批量删除 ${r.deleted_count} 个项目（共删 ${r.deleted_notes} 张 Anki 卡、${r.removed_obsidian.length} 项 Obsidian 文件）`;
-      msg += r.ankiweb_synced ? "，已同步至 AnkiWeb" : `（AnkiWeb 同步未完成：${r.sync_error}）`;
-      toast(msg, r.ankiweb_synced ? "ok" : "err");
-      await refreshState();
-    }
-  );
-}
-
-function promptBatchDeleteDrills() {
-  const ids = [...selectedDrills];
-  if (!ids.length) return;
-  const titles = (STATE?.drills?.items || []).filter(d => selectedDrills.has(d.id)).map(d => d.title);
-  const preview = titles.slice(0, 4).join("、") + (titles.length > 4 ? ` 等共 ${titles.length} 条` : "");
-  openModal(
-    `确认批量删除 ${ids.length} 条错题强化？`,
-    preview,
-    [
-      "删除 Anki「AI错题强化」中选中的强化卡片，并立即同步至 AnkiWeb",
-      "删除 Obsidian「AI学习笔记/错题强化」中对应的讲义文件",
-      "原学习卡片和原学习记录完全保留"
-    ],
-    `确认批量删除 (${ids.length})`,
-    async () => {
-      const r = await api().delete_drills(ids);
-      if (!r.ok) { toast(r.error || "批量删除失败", "err"); return; }
-      ids.forEach(id => selectedDrills.delete(id));
-      let msg = `已批量删除 ${r.deleted_count} 条错题强化（共 ${r.deleted_notes} 张卡）`;
-      msg += r.ankiweb_synced ? "，已同步至 AnkiWeb" : `（AnkiWeb 同步未完成：${r.sync_error}）`;
-      toast(msg, r.ankiweb_synced ? "ok" : "err");
-      await refreshState();
-    }
-  );
-}
-
-function promptBatchDeleteInbox() {
-  const names = [...selectedInbox];
-  if (!names.length) return;
-  const preview = names.slice(0, 4).join("、") + (names.length > 4 ? ` 等共 ${names.length} 个文件` : "");
-  openModal(
-    `批量从 AI收件夹移除 ${names.length} 个文件？`,
-    preview,
-    [
-      "仅移除 Obsidian AI收件夹中勾选的原始文件/链接清单",
-      "若需连同已生成的笔记、导图和 AnkiWeb 卡片一起删，请到「学习成果」页批量删除"
-    ],
-    `确认批量移除 (${names.length})`,
-    async () => {
-      const r = await api().delete_inbox_files(names);
-      if (!r.ok) { toast(r.error || "批量移除失败", "err"); return; }
-      names.forEach(n => selectedInbox.delete(n));
-      toast(`已从 AI收件夹批量移除 ${r.removed_count} 个文件`, "ok");
-      await refreshState();
-    }
-  );
-}
-
-window.addEventListener("dragenter", (e) => {
-  e.preventDefault();
-  dragDepth++;
-  document.getElementById("dropOverlay").classList.add("show");
-  document.getElementById("dropzone").classList.add("dragover");
-});
-window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("dragleave", () => {
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) window.__onNativeDropCancel();
-});
-window.addEventListener("drop", (e) => {
-  e.preventDefault();
-  window.__onNativeDropCancel();
-});
-
-function fmtClock(sec) {
-  sec = Math.max(0, Math.floor(sec));
-  const m = Math.floor(sec / 60), s = sec % 60;
-  return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
-}
-
-function fmtEta(sec) {
-  sec = Math.round(sec);
-  if (sec <= 5) return "正在收尾，即将完成…";
-  if (sec < 60) return `预计还需约 ${sec} 秒`;
-  const m = Math.floor(sec / 60), s = sec % 60;
-  return s >= 10 ? `预计还需约 ${m} 分 ${s} 秒` : `预计还需约 ${m} 分钟`;
-}
-
-function tickLiveProgress() {
-  const wrap = document.getElementById("liveProgWrap");
-  const card = document.getElementById("liveProgCard");
-  if (!liveProgSnapshot) {
-    wrap.classList.remove("show");
-    return;
-  }
-  const lp = liveProgSnapshot;
-  const nowServer = (lp.server_now || liveProgRecvAt) + (Date.now() / 1000 - liveProgRecvAt);
-  const isDone = lp.stage === "done" && !lp.active;
-  if (isDone && nowServer - (lp.completed_at || 0) > 15) {
-    wrap.classList.remove("show");
-    return;
-  }
-  wrap.classList.add("show");
-  card.classList.toggle("done", isDone);
-
-  document.getElementById("liveProgName").textContent = lp.name || "学习资料";
-  const pill = document.getElementById("liveProgStagePill");
-  pill.textContent = isDone ? "已完成" : (lp.stage_label || "处理中");
-  pill.className = "pill " + (isDone ? "done" : "processing");
-
-  const elapsedTotal = Math.max(0, nowServer - (lp.started_at || nowServer));
-  const elapsedStage = Math.max(0, nowServer - (lp.stage_started_at || lp.updated_at || nowServer));
-  document.getElementById("liveProgElapsed").textContent = "已耗时 " + fmtClock(elapsedTotal);
-
-  let pct = 100;
-  if (!isDone) {
-    const p0 = Number(lp.pct_start || 0);
-    const p1 = Number(lp.pct_end || Math.min(99, p0 + 15));
-    const sEst = Math.max(6, Number(lp.stage_est_sec || 35));
-    // Smooth ease-out glide up to 92% of the current stage slice so progress feels alive without jumping ahead
-    const frac = Math.min(0.92, 1 - Math.exp(-2.1 * (elapsedStage / sEst)));
-    pct = Math.max(1, Math.min(99, Math.round(p0 + (p1 - p0) * frac)));
-    const rem = Number(lp.remaining_est_sec || sEst) - elapsedStage;
-    document.getElementById("liveProgEta").textContent = fmtEta(rem);
-  } else {
-    document.getElementById("liveProgEta").textContent = "已入库并同步至 AnkiWeb";
-  }
-
-  document.getElementById("liveProgFill").style.width = pct + "%";
-  document.getElementById("liveProgPct").textContent = pct + "%";
-
-  const detail = lp.batch_total > 1 ? `批次 ${lp.batch_index}/${lp.batch_total}` : (lp.unit_total ? `共 ${lp.unit_total} ${lp.kind === "course" ? "段" : "页"}` : "");
-  document.getElementById("liveProgDetail").textContent = detail;
-
-  const order = { fetch: 0, convert: 0, transcribe: 0, generate: 1, audit: 2, anki: 3, done: 4 };
-  const idx = order[lp.stage] ?? 0;
-  const keys = ["prep", "generate", "audit", "anki"];
-  document.querySelectorAll("#liveProgSteps .prog-step").forEach((el, i) => {
-    el.classList.remove("done", "now");
-    if (isDone || i < idx) el.classList.add("done");
-    else if (i === idx) el.classList.add("now");
-  });
-}
-
-function scheduleNextPoll(fast) {
-  if (pollHandle) clearTimeout(pollHandle);
-  pollHandle = setTimeout(() => refreshState(false), fast ? 2500 : 6000);
-}
-
-function boot() {
-  if (window.__booted) return;
-  window.__booted = true;
-  refreshState();
-  setInterval(tickLiveProgress, 1000);
-}
-if (window.pywebview && window.pywebview.api) boot();
-else window.addEventListener("pywebviewready", boot);
-</script>
+<script src="app.js"></script>
 </body>
 </html>

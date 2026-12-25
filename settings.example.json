@@ -14,7 +14,17 @@
  "speech_english_only": true,
  "practice": true,
  "video": true,
+ "ai_provider": "agy",
  "ai_model": "gemini-4-neon-medium",
+ "api_base": "https://api.openai.com/v1",
+ "api_key": "",
+ "ollama_url": "http://127.0.0.1:11434",
+ "persona": "全英文授课的通信工程专业大一本科生（高数、线性代数、概率论、电路、C/Python、信号基础）",
+ "card_lang": "en_exam",
+ "card_type": "basic",
+ "toast": true,
+ "minimize_to_tray": false,
+ "active_category": "",
  "theme": "dark",
  "version": 2
 }
