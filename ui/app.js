@@ -42,6 +42,62 @@ function esc(s) {
   return String(s || "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
 }
 
+/* Offline Math Formula Beautification ($...$ and \(...\)) */
+const MATH_SYMS = {
+  "\\alpha":"α","\\beta":"β","\\gamma":"γ","\\delta":"δ","\\epsilon":"ε","\\varepsilon":"ε",
+  "\\zeta":"ζ","\\eta":"η","\\theta":"θ","\\lambda":"λ","\\mu":"μ","\\nu":"ν","\\xi":"ξ",
+  "\\pi":"π","\\rho":"ρ","\\sigma":"σ","\\tau":"τ","\\phi":"φ","\\varphi":"φ","\\chi":"χ",
+  "\\psi":"ψ","\\omega":"ω","\\Gamma":"Γ","\\Delta":"Δ","\\Theta":"Θ","\\Lambda":"Λ",
+  "\\Pi":"Π","\\Sigma":"Σ","\\Phi":"Φ","\\Psi":"Ψ","\\Omega":"Ω",
+  "\\times":"×","\\cdot":"·","\\pm":"±","\\mp":"∓","\\le":"≤","\\leq":"≤","\\ge":"≥","\\geq":"≥",
+  "\\neq":"≠","\\ne":"≠","\\approx":"≈","\\equiv":"≡","\\sim":"∼","\\propto":"∝",
+  "\\infty":"∞","\\partial":"∂","\\nabla":"∇","\\int":"∫","\\sum":"∑","\\prod":"∏",
+  "\\to":"→","\\rightarrow":"→","\\Rightarrow":"⇒","\\leftrightarrow":"↔","\\Leftrightarrow":"⇔",
+  "\\in":"∈","\\notin":"∉","\\subset":"⊂","\\subseteq":"⊆","\\cup":"∪","\\cap":"∩",
+  "\\forall":"∀","\\exists":"∃","\\degree":"°","\\circ":"∘","\\ldots":"…","\\cdots":"⋯",
+  "\\mathbb{R}":"ℝ","\\mathbb{C}":"ℂ","\\mathbb{Z}":"ℤ","\\mathbb{N}":"ℕ","\\mathbb{E}":"𝔼",
+  "\\hat":"^","\\bar":"¯","\\vec":"→","\\,":" ","\\;":" ","\\quad":"  "
+};
+function _renderTexExpr(tex) {
+  let s = esc(tex.trim());
+  // Handle \text{...} / \mathrm{...} and \sqrt{...} first so nested \frac{1}{\sqrt{d_k}} matches cleanly
+  s = s.replace(/\\(?:text|mathrm|operatorname|mathbf)\{([^{}]+)\}/g, "$1");
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+  }
+  // Replace symbols (longest first) before superscripts/fractions so \mathbb{R} etc. expand cleanly
+  const keys = Object.keys(MATH_SYMS).sort((a, b) => b.length - a.length);
+  for (const k of keys) {
+    if (s.includes(k)) s = s.split(k).join(MATH_SYMS[k]);
+  }
+  // Superscripts & subscripts inside braces
+  s = s.replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>");
+  s = s.replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>");
+  s = s.replace(/\^([A-Za-z0-9+\-])/g, "<sup>$1</sup>");
+  s = s.replace(/_([A-Za-z0-9+\-])/g, "<sub>$1</sub>");
+  // Now handle \frac{num}{den} (up to 2 nested passes)
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '<span class="math-frac"><span class="num">$1</span><span class="den">$2</span></span>');
+  }
+  s = s.replace(/\\left|\\right/g, "");
+  return `<span class="math-expr">${s}</span>`;
+}
+function formatMathHtml(raw) {
+  const txt = String(raw || "");
+  let out = "";
+  let i = 0;
+  const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|\\\(([\s\S]*?)\\\)/g;
+  let m;
+  while ((m = re.exec(txt)) !== null) {
+    if (m.index > i) out += esc(txt.slice(i, m.index));
+    const expr = m[1] || m[2] || m[3] || "";
+    out += _renderTexExpr(expr);
+    i = re.lastIndex;
+  }
+  if (i < txt.length) out += esc(txt.slice(i));
+  return out;
+}
+
 function applyThemeUI(theme) {
   const t = theme === "light" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", t);
@@ -66,6 +122,63 @@ function switchPage(id) {
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + id));
   if (id === "logs") refreshLogs();
   if (id === "drills") loadWeakStats();
+  if (id === "settings" && activeSettingsTab === "storage") loadStorageStats();
+}
+
+/* Collapsible Sidebar */
+function applySidebarState(collapsed) {
+  const shell = document.getElementById("appShell");
+  const btn = document.getElementById("sidebarCollapseBtn");
+  if (!shell) return;
+  shell.classList.toggle("collapsed", !!collapsed);
+  if (btn) btn.textContent = collapsed ? "»" : "«";
+  try { localStorage.setItem("studyinbox_sidebar_collapsed", collapsed ? "1" : "0"); } catch (_) {}
+}
+function toggleSidebar() {
+  const shell = document.getElementById("appShell");
+  if (!shell) return;
+  applySidebarState(!shell.classList.contains("collapsed"));
+}
+try {
+  if (localStorage.getItem("studyinbox_sidebar_collapsed") === "1") applySidebarState(true);
+} catch (_) {}
+
+/* Feed Right Card Switcher: Links vs Quick Text Note */
+function switchFeedInput(mode) {
+  const isNote = mode === "note";
+  document.getElementById("feedTabLinksBtn").classList.toggle("active", !isNote);
+  document.getElementById("feedTabNoteBtn").classList.toggle("active", isNote);
+  document.getElementById("feedPaneLinks").style.display = isNote ? "none" : "flex";
+  document.getElementById("feedPaneNote").style.display = isNote ? "flex" : "none";
+}
+function updateQuickNoteCount() {
+  const len = (document.getElementById("quickNoteBody")?.value || "").trim().length;
+  const el = document.getElementById("quickNoteCount");
+  if (el) el.textContent = `${len} 字` + (len < 15 ? "（至少 15 字）" : " · 已就绪");
+}
+function clearQuickNote() {
+  document.getElementById("quickNoteTitle").value = "";
+  document.getElementById("quickNoteBody").value = "";
+  updateQuickNoteCount();
+}
+async function submitQuickNote() {
+  const title = document.getElementById("quickNoteTitle").value;
+  const body = document.getElementById("quickNoteBody").value;
+  const cat = document.getElementById("feedCategory")?.value || "";
+  const btn = document.getElementById("submitQuickNoteBtn");
+  btn.disabled = true;
+  try {
+    const r = await api().submit_quick_note(title, body, cat);
+    if (!r.ok) { toast(r.error || "投喂失败", "err"); return; }
+    if (r.skipped) { toast(r.message, ""); return; }
+    toast(`已投喂快速笔记 ${r.filename}（${r.size}）` + (r.auto_started ? "，已自动启动后台" : ""), "ok");
+    clearQuickNote();
+    refreshState();
+  } catch (e) {
+    toast("投喂失败：" + (e.message || e), "err");
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /* Selection Helpers */
@@ -149,7 +262,15 @@ function renderProgressList() {
   const progEl = document.getElementById("progressList");
   const list = getFilteredItems();
   if (!list.length) {
-    progEl.innerHTML = '<div class="empty">没有匹配的学习成果记录。</div>';
+    const hasFilter = !!(document.getElementById("progressSearch")?.value.trim()) || progressFilter !== "all";
+    progEl.innerHTML = hasFilter
+      ? '<div class="empty">没有匹配当前搜索或类型筛选的学习成果。</div>'
+      : `<div class="empty-rich">
+           <div class="empty-rich-ico">📚</div>
+           <h4>还没有处理完成的学习成果</h4>
+           <p>拖入 PDF / 课件 / 视频，或粘贴 B站、arXiv、网页链接即可全自动生成微课、导图与闪卡</p>
+           <button class="btn btn-sm btn-primary" onclick="switchPage('feed')">前往投喂资料</button>
+         </div>`;
     syncSelectionUI();
     return;
   }
@@ -256,7 +377,12 @@ function renderState(s) {
 
   const inboxEl = document.getElementById("inboxList");
   if (!s.inbox_files.length) {
-    inboxEl.innerHTML = '<div class="empty">AI收件夹目前是空的，把课件拖到上方区域就能开始学习！</div>';
+    inboxEl.innerHTML = `<div class="empty-rich">
+      <div class="empty-rich-ico">📥</div>
+      <h4>AI收件夹目前是空的</h4>
+      <p>把课件拖到上方、按 Ctrl+V 粘贴截图，或点下方按钮选择本地文件即可开始学习</p>
+      <button class="btn btn-sm btn-primary" onclick="pickFiles()">选择本地文件</button>
+    </div>`;
   } else {
     inboxEl.innerHTML = s.inbox_files.map(f => {
       const [lbl, cls] = STATUS_LABEL[f.status] || [f.status, "queued"];
@@ -280,7 +406,12 @@ function renderState(s) {
 
   const drillEl = document.getElementById("drillList");
   if (!s.drills.items.length) {
-    drillEl.innerHTML = '<div class="empty">还没有错题强化记录。在 Anki 刷「AI学习」卡时点「重来」后点上方「立即扫描错题」即可触发。</div>';
+    drillEl.innerHTML = `<div class="empty-rich">
+      <div class="empty-rich-ico">🎯</div>
+      <h4>还没有错题强化记录</h4>
+      <p>在 Anki 刷「AI学习」卡点过「重来」并同步到电脑后，点击下方按钮即可立刻生成变式练习</p>
+      <button class="btn btn-sm btn-primary" onclick="scanDrillsNow()">🔍 立即扫描错题</button>
+    </div>`;
   } else {
     drillEl.innerHTML = s.drills.items.map(d => {
       const checked = selectedDrills.has(d.id);
@@ -358,7 +489,8 @@ function applyPreset(idx) {
   document.getElementById("setPersona").value = p.persona;
   document.getElementById("setCardLang").value = p.card_lang;
   document.getElementById("setCardType").value = p.card_type;
-  toast(`已套用预设「${p.label}」，点右下角保存生效`, "ok");
+  setSettingsDirty(true);
+  toast(`已套用预设「${p.label}」，点底部「保存设置并生效」即可应用`, "ok");
 }
 
 function syncProviderUI() {
@@ -512,11 +644,24 @@ async function submitLinks() {
   }
 }
 
-/* Card Preview, Inline Edit & Single-Card Synced Delete */
+/* Card Preview, Inline Edit, Math Rendering & Interactive Flip-Card Quiz */
 let previewCardsCache = [];
+let previewMode = "list";
+let quizIdx = 0;
+let quizFlipped = false;
+let quizKnown = new Set();
+let quizReview = new Set();
+
 function openCardPreviewBtn(btn) { openCardPreview(decodeURIComponent(btn.dataset.id)); }
 async function openCardPreview(itemId) {
   activePreviewItemId = itemId;
+  previewMode = "list";
+  quizIdx = 0;
+  quizFlipped = false;
+  quizKnown.clear();
+  quizReview.clear();
+  document.getElementById("modeListBtn")?.classList.add("active");
+  document.getElementById("modeQuizBtn")?.classList.remove("active");
   const body = document.getElementById("cardPreviewBody");
   body.innerHTML = '<div class="empty">正在读取卡片…</div>';
   document.getElementById("cardPreviewModal").classList.add("show");
@@ -525,7 +670,7 @@ async function openCardPreview(itemId) {
     if (!r.ok) { body.innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
     previewCardsCache = r.cards || [];
     document.getElementById("cardPreviewTitle").textContent = `卡片预览 · ${r.title}`;
-    document.getElementById("cardPreviewSub").textContent = `共 ${previewCardsCache.length} 张卡片（支持在线编辑同步 Anki、试听发音与单卡删除）`;
+    document.getElementById("cardPreviewSub").textContent = `共 ${previewCardsCache.length} 张卡片（已美化数学公式，支持翻卡自测、在线编辑与单卡删除）`;
     if (!previewCardsCache.length) {
       body.innerHTML = '<div class="empty">该项目目前没有卡片</div>';
       return;
@@ -533,6 +678,76 @@ async function openCardPreview(itemId) {
     renderPreviewCards(itemId);
   } catch (e) {
     body.innerHTML = `<div class="empty">读取失败：${esc(e.message || e)}</div>`;
+  }
+}
+function setPreviewMode(mode) {
+  previewMode = mode === "quiz" ? "quiz" : "list";
+  document.getElementById("modeListBtn")?.classList.toggle("active", previewMode === "list");
+  document.getElementById("modeQuizBtn")?.classList.toggle("active", previewMode === "quiz");
+  if (!previewCardsCache.length) return;
+  if (previewMode === "quiz") {
+    quizFlipped = false;
+    renderQuizCard();
+  } else {
+    renderPreviewCards(activePreviewItemId);
+  }
+}
+function renderQuizCard() {
+  const body = document.getElementById("cardPreviewBody");
+  if (!previewCardsCache.length) {
+    body.innerHTML = '<div class="empty">暂无可自测卡片</div>';
+    return;
+  }
+  quizIdx = Math.max(0, Math.min(previewCardsCache.length - 1, quizIdx));
+  const c = previewCardsCache[quizIdx];
+  const ansHtml = quizFlipped
+    ? `<div class="flip-answer-box">
+         <div class="flip-answer">A：${formatMathHtml(c.answer)}</div>
+         <div class="flip-reason">解析：${formatMathHtml(c.reason)}</div>
+       </div>`
+    : `<div class="flip-prompt">👆 点击卡片任意位置翻转查看答案与中文解析</div>`;
+  body.innerHTML = `
+    <div class="flip-meta">
+      <span>第 <b>${quizIdx + 1}</b> / ${previewCardsCache.length} 张 · ${esc(c.location)}</span>
+      <span>✅ 已掌握 ${quizKnown.size} &nbsp;｜&nbsp; 🔁 待巩固 ${quizReview.size}</span>
+    </div>
+    <div class="flip-card" onclick="toggleFlipAnswer()">
+      <div class="flip-tag">${quizFlipped ? "答案与解析" : "问题（点击翻面）"}</div>
+      <div class="flip-question">${formatMathHtml(c.question)}</div>
+      ${ansHtml}
+    </div>
+    <div class="flip-controls">
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-sm" type="button" onclick="stepQuizCard(-1)" ${quizIdx === 0 ? "disabled" : ""}>⬅ 上一张</button>
+        <button class="btn btn-sm" type="button" onclick="stepQuizCard(1)" ${quizIdx >= previewCardsCache.length - 1 ? "disabled" : ""}>下一张 ➡</button>
+        ${c.spoken_question ? `<button class="btn btn-sm" type="button" data-spoken="${encodeURIComponent(c.spoken_question)}" onclick="playCardSpoken(this)">🔊 读题</button>` : ""}
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-sm" type="button" onclick="toggleFlipAnswer()">${quizFlipped ? "隐藏答案" : "显示答案"}</button>
+        <button class="btn btn-sm btn-danger" type="button" onclick="markQuizResult('again')">🔁 待巩固</button>
+        <button class="btn btn-sm btn-primary" type="button" onclick="markQuizResult('known')">✅ 记住了</button>
+      </div>
+    </div>`;
+}
+function toggleFlipAnswer() {
+  quizFlipped = !quizFlipped;
+  renderQuizCard();
+}
+function stepQuizCard(delta) {
+  quizIdx = Math.max(0, Math.min(previewCardsCache.length - 1, quizIdx + delta));
+  quizFlipped = false;
+  renderQuizCard();
+}
+function markQuizResult(kind) {
+  if (kind === "known") { quizKnown.add(quizIdx); quizReview.delete(quizIdx); }
+  else { quizReview.add(quizIdx); quizKnown.delete(quizIdx); }
+  if (quizIdx < previewCardsCache.length - 1) {
+    quizIdx++;
+    quizFlipped = false;
+    renderQuizCard();
+  } else {
+    toast(`本轮速刷完成：已掌握 ${quizKnown.size} 张，待巩固 ${quizReview.size} 张！`, "ok");
+    renderQuizCard();
   }
 }
 function renderPreviewCards(itemId, editingPos = -1) {
@@ -568,9 +783,9 @@ function renderPreviewCards(itemId, editingPos = -1) {
             <button class="btn btn-sm btn-danger" onclick="deleteOneCard('${esc(itemId)}','${esc(c.batch)}',${c.index})">删除此卡</button>
           </div>
         </div>
-        <div class="flashcard-q">Q：${esc(c.question)}</div>
-        <div class="flashcard-a">A：${esc(c.answer)}</div>
-        <div class="flashcard-r">解析：${esc(c.reason)}</div>
+        <div class="flashcard-q">Q：${formatMathHtml(c.question)}</div>
+        <div class="flashcard-a">A：${formatMathHtml(c.answer)}</div>
+        <div class="flashcard-r">解析：${formatMathHtml(c.reason)}</div>
       </div>`;
   }).join("");
 }
@@ -709,7 +924,7 @@ async function loadWeakStats() {
     topEl.innerHTML = r.top_cards.map(c => `
       <div class="row" style="padding:8px 11px;">
         <div class="row-main">
-          <div class="row-title" style="font-size:12.5px;">${esc(c.question)}</div>
+          <div class="row-title" style="font-size:12.5px;">${formatMathHtml(c.question)}</div>
           <div class="row-sub">${esc(c.deck)}</div>
         </div>
         <span class="pill err">重来 ${c.again_count} 次</span>
@@ -835,6 +1050,68 @@ async function previewTts() {
   }
 }
 
+/* Settings Sub-tabs, Dirty-State Bar & Storage Maintenance */
+let activeSettingsTab = "ai";
+function switchSettingsTab(tab) {
+  activeSettingsTab = tab;
+  document.querySelectorAll("#settingsTabs .seg-tab").forEach(b => b.classList.toggle("active", b.dataset.stab === tab));
+  document.querySelectorAll(".settings-pane").forEach(p => p.classList.toggle("active", p.id === "stab-" + tab));
+  if (tab === "storage") loadStorageStats();
+}
+function setSettingsDirty(dirty) {
+  const bar = document.getElementById("dirtyBar");
+  if (bar) bar.classList.toggle("show", !!dirty);
+}
+function revertSettings() {
+  if (!STATE) return;
+  settingsLoaded = false;
+  populateSettings(STATE);
+  setSettingsDirty(false);
+  toast("已还原为上次保存的设置");
+}
+async function loadStorageStats() {
+  try {
+    const r = await api().get_storage_stats();
+    if (!r.ok) return;
+    document.getElementById("stVoiceSize").textContent = r.voice_size;
+    document.getElementById("stVoiceCnt").textContent = `${r.voice_count} 个音频`;
+    document.getElementById("stTempSize").textContent = r.temp_size;
+    document.getElementById("stTempCnt").textContent = `${r.temp_count} 个文件`;
+    document.getElementById("stTotalSize").textContent = r.total_state_size;
+    document.getElementById("stTotalCnt").textContent = `${r.total_state_files} 个文件`;
+    document.getElementById("stWhisperSize").textContent = r.whisper_cache_size;
+  } catch (_) {}
+}
+async function clearAppCache(which) {
+  try {
+    const r = await api().clear_cache(which);
+    if (!r.ok) { toast(r.error || "清理失败", "err"); return; }
+    toast(`已清理 ${r.removed} 个缓存文件，释放 ${r.freed} 空间`, "ok");
+    if (r.stats) {
+      document.getElementById("stVoiceSize").textContent = r.stats.voice_size;
+      document.getElementById("stVoiceCnt").textContent = `${r.stats.voice_count} 个音频`;
+      document.getElementById("stTempSize").textContent = r.stats.temp_size;
+      document.getElementById("stTempCnt").textContent = `${r.stats.temp_count} 个文件`;
+      document.getElementById("stTotalSize").textContent = r.stats.total_state_size;
+      document.getElementById("stTotalCnt").textContent = `${r.stats.total_state_files} 个文件`;
+    }
+  } catch (e) {
+    toast("清理失败：" + (e.message || e), "err");
+  }
+}
+function reopenOnboardingWizard() {
+  if (!STATE) return;
+  const closeBtn = document.getElementById("wizCloseBtn");
+  if (closeBtn) closeBtn.style.display = "inline-flex";
+  wizStep = 1;
+  openOnboardingWizard(STATE);
+  if (STATE.config?.root) document.getElementById("wizRoot").value = STATE.config.root;
+  wizRenderStep();
+}
+function closeOnboardingWizard() {
+  document.getElementById("onboardingOverlay")?.classList.remove("show");
+}
+
 async function saveSettings() {
   try {
     const prov = document.getElementById("setProvider").value || "agy";
@@ -862,6 +1139,7 @@ async function saveSettings() {
     };
     const r = await api().save_settings(patch, true);
     if (!r.ok) { toast(r.error, "err"); return; }
+    setSettingsDirty(false);
     toast(r.restarted ? "设置已保存并自动重启后台生效" : "设置已保存", "ok");
     settingsLoaded = false;
     refreshState();
@@ -870,12 +1148,35 @@ async function saveSettings() {
   }
 }
 
+/* Color-Coded Logs + Live Filter */
+let rawWatcherLog = "";
+function renderLogBox() {
+  const box = document.getElementById("watcherLogBox");
+  const q = (document.getElementById("logSearchInput")?.value || "").trim().toLowerCase();
+  const lines = (rawWatcherLog || "").split(/\r?\n/).filter(l => l.trim());
+  const filtered = q ? lines.filter(l => l.toLowerCase().includes(q)) : lines;
+  if (!filtered.length) {
+    box.innerHTML = `<div class="log-line" style="color:var(--muted);">${q ? "没有匹配该关键字的日志行" : "暂无日志"}</div>`;
+    return;
+  }
+  box.innerHTML = filtered.map(ln => {
+    let cls = "";
+    if (ln.startsWith("---")) cls = "head";
+    else if (/错误|失败|异常|未能|Error|Traceback|401|403/.test(ln)) cls = "err";
+    else if (/暂缓|重试|跳过|排队|离线|限流|cooldown/.test(ln)) cls = "warn";
+    else if (/已检查入库|已完成|已恢复|已请求|成功/.test(ln)) cls = "ok";
+    const m = ln.match(/^(\d{2}-\d{2}\s+\d{2}:\d{2})\s+(.*)$/);
+    const body = m ? `<span class="log-ts">${esc(m[1])}</span>${esc(m[2])}` : esc(ln);
+    return `<div class="log-line ${cls}">${body}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
 async function refreshLogs() {
   try {
     const r = await api().get_logs();
-    const box = document.getElementById("watcherLogBox");
-    box.textContent = r.watcher_log || "暂无日志";
-    box.scrollTop = box.scrollHeight;
+    rawWatcherLog = r.watcher_log || "";
+    renderLogBox();
     const errCard = document.getElementById("aiErrCard");
     if (r.ai_error) {
       errCard.style.display = "block";
@@ -1312,6 +1613,48 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   window.__onNativeDropCancel();
 });
+
+/* Ctrl+V Clipboard Screenshot Paste on Feed Page */
+window.addEventListener("paste", (e) => {
+  const feedActive = document.getElementById("page-feed")?.classList.contains("active");
+  if (!feedActive) return;
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const it of items) {
+    if (it.type && it.type.startsWith("image/")) {
+      const file = it.getAsFile();
+      if (!file) continue;
+      e.preventDefault();
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const cat = document.getElementById("feedCategory")?.value || "";
+          const r = await api().import_clipboard_image(String(reader.result || ""), cat);
+          if (!r.ok) { toast(r.error || "粘贴截图失败", "err"); return; }
+          if (r.skipped) { toast(r.message, ""); return; }
+          toast(`已粘贴截图 ${r.filename}（${r.size}）` + (r.auto_started ? "，已自动启动后台" : ""), "ok");
+          refreshState();
+        } catch (err) {
+          toast("粘贴截图失败：" + (err.message || err), "err");
+        }
+      };
+      reader.readAsDataURL(file);
+      break;
+    }
+  }
+});
+
+/* Settings Dirty-State Tracking */
+const _settingsEl = document.getElementById("page-settings");
+if (_settingsEl) {
+  const _onDirty = (e) => {
+    if (settingsLoaded && e.target && e.target.closest("input, select, textarea")) {
+      setSettingsDirty(true);
+    }
+  };
+  _settingsEl.addEventListener("input", _onDirty);
+  _settingsEl.addEventListener("change", _onDirty);
+}
 
 function boot() {
   if (window.__booted) return;

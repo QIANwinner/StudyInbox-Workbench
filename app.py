@@ -31,7 +31,7 @@ BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", HOME))
 UI_FILE = BUNDLE_DIR / "ui" / "index.html"
 WATCHER_LOG = study.DB / "watcher.log"
 
-DOC_EXTS = {".pdf", ".pptx", ".docx"}
+DOC_EXTS = {".pdf", ".pptx", ".docx", ".md"}
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SUPPORTED_EXTS = study.EXT
 
@@ -586,7 +586,7 @@ class Api:
         if not self._window:
             return {"ok": False, "error": "窗口未就绪"}
         file_types = (
-            "StudyInbox 支持的资料 (*.pdf;*.pptx;*.docx;*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mkv;*.webm;*.mov;*.mp3;*.m4a;*.wav;*.srt;*.vtt;*.txt;*.links;*.url)",
+            "StudyInbox 支持的资料 (*.pdf;*.pptx;*.docx;*.md;*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mkv;*.webm;*.mov;*.mp3;*.m4a;*.wav;*.srt;*.vtt;*.txt;*.links;*.url)",
             "所有文件 (*.*)",
         )
         result = self._window.create_file_dialog(
@@ -735,6 +735,151 @@ class Api:
             "filename": filename.name,
             "already": already,
             "auto_started": auto_started,
+        }
+
+    def import_clipboard_image(self, data_uri: str, category: str = "") -> dict:
+        cfg = self._config()
+        m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", (data_uri or "").strip(), flags=re.S | re.I)
+        if not m:
+            return {"ok": False, "error": "剪贴板图片格式不受支持"}
+        ext_raw = m.group(1).lower()
+        ext = ".jpg" if ext_raw in ("jpeg", "jpg") else ("." + ext_raw)
+        try:
+            raw = base64.b64decode(m.group(2))
+        except Exception:
+            return {"ok": False, "error": "无法解析剪贴板图片数据"}
+        if len(raw) < 100 or len(raw) > 25 * 1024 * 1024:
+            return {"ok": False, "error": "剪贴板图片大小无效（限制 25 MB 以内）"}
+        digest_hex = hashlib.sha256(raw).hexdigest()
+        if (study.DB / digest_hex / "finished").exists():
+            return {"ok": True, "skipped": True, "message": "这张截图此前已处理完成，已自动去重跳过。"}
+        inbox = self._inbox_dir(cfg)
+        stamp_t = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest = inbox / f"截图_{stamp_t}_{digest_hex[:6]}{ext}"
+        tmp = inbox / (".~" + dest.name + ".part")
+        tmp.write_bytes(raw)
+        tmp.replace(dest)
+        cat = category or cfg.get("active_category", "")
+        if cat and cat != "默认":
+            self._record_category([digest_hex], cat)
+        auto_started = False
+        if not _is_watcher_running():
+            auto_started = bool(self.start_watcher().get("ok"))
+        else:
+            study.wake_watcher()
+        return {"ok": True, "filename": dest.name, "size": _fmt_size(len(raw)), "auto_started": auto_started}
+
+    def submit_quick_note(self, title: str, content: str, category: str = "") -> dict:
+        cfg = self._config()
+        body = (content or "").strip()
+        if len(body) < 15:
+            return {"ok": False, "error": "笔记内容太短啦，请至少粘贴或输入 15 个字。"}
+        t = (title or "").strip()
+        if not t:
+            first_ln = body.splitlines()[0].lstrip("# ").strip()
+            t = first_ln[:36] if first_ln else "快速笔记"
+        safe_t = study.safe_label(t, 36)
+        md_text = f"# {t}\n\n{body}\n"
+        raw = md_text.encode("utf-8")
+        digest_hex = hashlib.sha256(raw).hexdigest()
+        if (study.DB / digest_hex / "finished").exists():
+            return {"ok": True, "skipped": True, "message": "相同内容的文本笔记已处理过，已自动去重跳过。"}
+        inbox = self._inbox_dir(cfg)
+        dest = inbox / f"笔记_{safe_t}_{digest_hex[:6]}.md"
+        tmp = inbox / (".~" + dest.name + ".part")
+        tmp.write_bytes(raw)
+        tmp.replace(dest)
+        cat = category or cfg.get("active_category", "")
+        if cat and cat != "默认":
+            self._record_category([digest_hex], cat)
+        auto_started = False
+        if not _is_watcher_running():
+            auto_started = bool(self.start_watcher().get("ok"))
+        else:
+            study.wake_watcher()
+        return {"ok": True, "filename": dest.name, "size": _fmt_size(len(raw)), "auto_started": auto_started}
+
+    def get_storage_stats(self) -> dict:
+        def dir_stats(p: Path):
+            if not p.is_dir():
+                return 0, 0
+            cnt = 0
+            total = 0
+            for f in p.rglob("*"):
+                if f.is_file():
+                    cnt += 1
+                    try:
+                        total += f.stat().st_size
+                    except OSError:
+                        pass
+            return cnt, total
+
+        vc_cnt, vc_sz = dir_stats(study.DB / "voice-cache")
+        db_cnt, db_sz = dir_stats(study.DB)
+        tmp_cnt = 0
+        tmp_sz = 0
+        if study.DB.is_dir():
+            for f in study.DB.rglob("*"):
+                if f.is_file() and f.suffix.lower() in (".tmp", ".part", ".log", ".draft"):
+                    tmp_cnt += 1
+                    try:
+                        tmp_sz += f.stat().st_size
+                    except OSError:
+                        pass
+        hf_dir = Path.home() / ".cache" / "huggingface" / "hub"
+        hf_cnt, hf_sz = dir_stats(hf_dir)
+        return {
+            "ok": True,
+            "voice_count": vc_cnt,
+            "voice_size": _fmt_size(vc_sz),
+            "voice_bytes": vc_sz,
+            "temp_count": tmp_cnt,
+            "temp_size": _fmt_size(tmp_sz),
+            "temp_bytes": tmp_sz,
+            "total_state_size": _fmt_size(db_sz),
+            "total_state_files": db_cnt,
+            "whisper_cache_size": _fmt_size(hf_sz) if hf_sz > 0 else "未下载",
+            "db_path": str(study.DB),
+        }
+
+    def clear_cache(self, which: str = "voice") -> dict:
+        freed = 0
+        removed = 0
+        if which in ("voice", "all"):
+            vc = study.DB / "voice-cache"
+            if vc.is_dir():
+                for f in list(vc.glob("*.mp3")):
+                    try:
+                        sz = f.stat().st_size
+                        f.unlink(missing_ok=True)
+                        freed += sz
+                        removed += 1
+                    except OSError:
+                        pass
+        if which in ("temp", "all"):
+            if study.DB.is_dir():
+                for f in list(study.DB.rglob("*")):
+                    if f.is_file() and f.suffix.lower() in (".tmp", ".part", ".draft"):
+                        try:
+                            sz = f.stat().st_size
+                            f.unlink(missing_ok=True)
+                            freed += sz
+                            removed += 1
+                        except OSError:
+                            pass
+            if WATCHER_LOG.is_file():
+                try:
+                    freed += WATCHER_LOG.stat().st_size
+                    WATCHER_LOG.write_text("", encoding="utf-8")
+                    removed += 1
+                except OSError:
+                    pass
+            (study.DB / "last_ai_error.log").unlink(missing_ok=True)
+        return {
+            "ok": True,
+            "removed": removed,
+            "freed": _fmt_size(freed),
+            "stats": self.get_storage_stats(),
         }
 
     def preview_tts(self, engine: str = "edge", voice: str = "en-US-JennyNeural", text: str = "") -> dict:

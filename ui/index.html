@@ -15,12 +15,15 @@
 <!-- Built-in 3-Step First-Run Onboarding Wizard -->
 <div class="wizard-overlay" id="onboardingOverlay">
   <div class="wizard-card">
-    <div style="display:flex;align-items:center;gap:12px;">
-      <div class="logo-badge">SI</div>
-      <div>
-        <h2 style="margin:0;font-size:18px;">欢迎使用 StudyInbox 工作台</h2>
-        <p style="margin:2px 0 0;font-size:12.5px;color:var(--muted);">只需 3 步完成首次连接，不改动你任何原有笔记和 Anki 牌组</p>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div class="logo-badge">SI</div>
+        <div>
+          <h2 style="margin:0;font-size:18px;">欢迎使用 StudyInbox 工作台</h2>
+          <p style="margin:2px 0 0;font-size:12.5px;color:var(--muted);">只需 3 步完成首次连接，不改动你任何原有笔记和 Anki 牌组</p>
+        </div>
       </div>
+      <button class="btn btn-sm" id="wizCloseBtn" style="display:none;" onclick="closeOnboardingWizard()">关闭</button>
     </div>
 
     <div class="wizard-steps">
@@ -29,7 +32,6 @@
       <div class="wizard-step-pill" id="wizPill3">③ 选择 AI 引擎与画像</div>
     </div>
 
-    <!-- Step 1 -->
     <div class="wizard-pane active" id="wizPane1">
       <div class="field">
         <label>Obsidian 仓库根目录</label>
@@ -42,7 +44,6 @@
       <div class="wizard-status" id="wizVaultStatus">尚未选择目录。</div>
     </div>
 
-    <!-- Step 2 -->
     <div class="wizard-pane" id="wizPane2">
       <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
         <button class="btn btn-primary" type="button" id="wizDetectAnkiBtn" onclick="wizDetectAnki()">🔍 检测 AnkiConnect</button>
@@ -64,7 +65,6 @@
       </label>
     </div>
 
-    <!-- Step 3 -->
     <div class="wizard-pane" id="wizPane3">
       <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;">
         <div class="field" style="margin-bottom:10px;">
@@ -125,21 +125,27 @@
   </div>
 </div>
 
-<!-- Flashcard Preview & Single-Card Delete Modal -->
+<!-- Flashcard Preview, Inline Edit & Flip-Card Quiz Modal -->
 <div class="modal-backdrop" id="cardPreviewModal" onclick="if(event.target===this) closeCardPreview()">
   <div class="modal modal-wide">
-    <div class="card-head" style="margin-bottom:4px;">
-      <div>
-        <h3 id="cardPreviewTitle" style="margin:0;">卡片预览</h3>
+    <div class="card-head" style="margin-bottom:6px;">
+      <div style="min-width:0;flex:1;">
+        <h3 id="cardPreviewTitle" style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">卡片预览</h3>
         <p id="cardPreviewSub" style="margin:2px 0 0;font-size:12px;color:var(--muted);"></p>
       </div>
-      <button class="btn btn-sm" onclick="closeCardPreview()">关闭</button>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="seg-tabs">
+          <button class="seg-tab active" id="modeListBtn" type="button" onclick="setPreviewMode('list')">📖 列表浏览</button>
+          <button class="seg-tab" id="modeQuizBtn" type="button" onclick="setPreviewMode('quiz')">🃏 翻卡自测</button>
+        </div>
+        <button class="btn btn-sm" onclick="closeCardPreview()">关闭</button>
+      </div>
     </div>
     <div class="card-preview-body" id="cardPreviewBody"></div>
   </div>
 </div>
 
-<div class="shell">
+<div class="shell" id="appShell">
   <aside class="sidebar">
     <div class="logo">
       <div class="logo-badge">SI</div>
@@ -147,36 +153,37 @@
         <h1>StudyInbox</h1>
         <span id="sidebarEngineTag">AI 学习聚合工作台</span>
       </div>
+      <button class="collapse-btn" id="sidebarCollapseBtn" type="button" onclick="toggleSidebar()" title="折叠 / 展开侧边栏">«</button>
     </div>
 
     <nav class="nav">
-      <button class="nav-btn active" data-page="feed" onclick="switchPage('feed')">
-        <span>📥</span><span>投喂资料</span>
+      <button class="nav-btn active" data-page="feed" onclick="switchPage('feed')" title="投喂资料">
+        <span class="nav-ico">📥</span><span class="nav-lbl">投喂资料</span>
       </button>
-      <button class="nav-btn" data-page="progress" onclick="switchPage('progress')">
-        <span>📚</span><span>学习成果</span>
+      <button class="nav-btn" data-page="progress" onclick="switchPage('progress')" title="学习成果">
+        <span class="nav-ico">📚</span><span class="nav-lbl">学习成果</span>
         <span class="badge" id="navProgressBadge">0</span>
       </button>
-      <button class="nav-btn" data-page="drills" onclick="switchPage('drills')">
-        <span>🎯</span><span>错题强化</span>
+      <button class="nav-btn" data-page="drills" onclick="switchPage('drills')" title="错题强化">
+        <span class="nav-ico">🎯</span><span class="nav-lbl">错题强化</span>
         <span class="badge" id="navDrillBadge">0</span>
       </button>
-      <button class="nav-btn" data-page="logs" onclick="switchPage('logs')">
-        <span>🧾</span><span>运行日志</span>
+      <button class="nav-btn" data-page="logs" onclick="switchPage('logs')" title="运行日志">
+        <span class="nav-ico">🧾</span><span class="nav-lbl">运行日志</span>
       </button>
-      <button class="nav-btn" data-page="settings" onclick="switchPage('settings')">
-        <span>⚙️</span><span>设置</span>
+      <button class="nav-btn" data-page="settings" onclick="switchPage('settings')" title="设置">
+        <span class="nav-ico">⚙️</span><span class="nav-lbl">设置</span>
       </button>
     </nav>
 
     <div class="sidebar-footer">
       <div class="theme-switch" role="group" aria-label="外观模式">
-        <button class="theme-opt" id="themeBtnLight" onclick="changeTheme('light')">☀️ 浅色</button>
-        <button class="theme-opt active" id="themeBtnDark" onclick="changeTheme('dark')">🌙 深色</button>
+        <button class="theme-opt" id="themeBtnLight" onclick="changeTheme('light')" title="浅色模式">☀️<span class="t-lbl"> 浅色</span></button>
+        <button class="theme-opt active" id="themeBtnDark" onclick="changeTheme('dark')" title="深色模式">🌙<span class="t-lbl"> 深色</span></button>
       </div>
-      <button class="quick-link" onclick="openFolder('inbox')">📂 打开 AI收件夹</button>
-      <button class="quick-link" onclick="openFolder('notes')">📝 打开 AI学习笔记</button>
-      <button class="quick-link" onclick="openInObsidian('AI学习笔记/进度（程序生成）.md')">📊 在 Obsidian 看总进度</button>
+      <button class="quick-link" onclick="openFolder('inbox')" title="打开 AI收件夹"><span>📂</span><span class="ql-lbl">打开 AI收件夹</span></button>
+      <button class="quick-link" onclick="openFolder('notes')" title="打开 AI学习笔记"><span>📝</span><span class="ql-lbl">打开 AI学习笔记</span></button>
+      <button class="quick-link" onclick="openInObsidian('AI学习笔记/进度（程序生成）.md')" title="在 Obsidian 看总进度"><span>📊</span><span class="ql-lbl">在 Obsidian 看总进度</span></button>
     </div>
   </aside>
 
@@ -219,7 +226,7 @@
           <div class="live-prog-meta">
             <span id="liveProgElapsed">已耗时 00:00</span>
             <span class="live-prog-eta" id="liveProgEta">预计剩余约 --</span>
-            <span id="liveProgPct" style="min-width:36px;text-align:right;color:var(--text);">0%</span>
+            <span id="liveProgPct" style="min-width:34px;text-align:right;color:var(--text);">0%</span>
             <button class="btn btn-sm btn-danger" id="skipTaskBtn" type="button" onclick="skipCurrentTask()" style="padding:3px 9px;font-size:11.5px;">跳过本任务</button>
           </div>
         </div>
@@ -237,64 +244,79 @@
     </div>
 
     <div class="content">
-      <!-- Page 1: Feed -->
+      <!-- Page 1: Feed (Compact, Above-the-Fold Queue + Ctrl+V Screenshot + Quick Note) -->
       <section class="page active" id="page-feed">
-        <div class="cat-bar">
-          <div class="cat-bar-left">
-            <span>🗂️ 本次投喂归类目录：</span>
-            <select id="feedCategory" style="padding:5px 10px;font-size:12.5px;min-width:170px;" onchange="onCategoryChanged()"></select>
-          </div>
-          <span style="font-size:12px;color:var(--muted);">笔记与 Anki 牌组将按所选分类自动归档到对应子目录</span>
-        </div>
-
         <div class="feed-grid">
           <div class="card">
             <div class="card-head">
               <div>
                 <h2>拖拽或选择学习资料</h2>
-                <p>自动生成 Obsidian 微课讲义、Canvas 思维导图、Anki 卡片与英文 MP3</p>
+                <p>自动生成微课讲义、Canvas 导图、Anki 卡片与发音</p>
+              </div>
+              <div class="cat-inline" title="新投喂的资料将按所选分类自动归档到 Obsidian 子目录与 Anki 多级牌组">
+                <span>🗂️ 归类</span>
+                <select id="feedCategory" onchange="onCategoryChanged()"></select>
               </div>
             </div>
             <div class="dropzone" id="dropzone" onclick="pickFiles()">
               <div class="drop-icon">📄</div>
               <h3>把课件或视频拖到这里</h3>
-              <div class="sub">也可以点击这里一次多选多个文件（大视频直接拷贝，不卡顿）</div>
+              <div class="sub">支持点击多选；大视频直接拷贝零卡顿，自动按 SHA-256 去重</div>
               <div class="chips">
                 <span class="chip">PDF</span>
                 <span class="chip">PPTX / DOCX</span>
+                <span class="chip">MD</span>
                 <span class="chip">PNG / JPG</span>
                 <span class="chip">MP4 / MKV</span>
-                <span class="chip">MP3 / M4A / WAV</span>
+                <span class="chip">MP3 / WAV</span>
                 <span class="chip">SRT / VTT</span>
               </div>
               <button class="btn btn-primary" type="button" onclick="event.stopPropagation(); pickFiles()">选择本地文件</button>
+              <div class="paste-hint">💡 也可以直接按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴微信/屏幕截图立即制卡</div>
             </div>
           </div>
 
           <div class="card" style="display:flex;flex-direction:column;">
-            <div class="card-head">
-              <div>
-                <h2>课程 / arXiv 论文 / 网页文章链接</h2>
-                <p>支持 B站、YouTube、arXiv 论文（自动下 PDF）与技术博客网页，每行一条</p>
+            <div class="card-head" style="margin-bottom:8px;">
+              <div class="seg-tabs">
+                <button class="seg-tab active" id="feedTabLinksBtn" type="button" onclick="switchFeedInput('links')">🔗 课程 / 论文 / 网页</button>
+                <button class="seg-tab" id="feedTabNoteBtn" type="button" onclick="switchFeedInput('note')">📝 快速文本笔记</button>
               </div>
             </div>
-            <textarea class="link-box" id="linkInput" placeholder="示例：&#10;https://www.bilibili.com/video/BVxxxxxxxx/?p=1&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx&#10;https://arxiv.org/abs/1706.03762&#10;https://example.com/tech-article"></textarea>
-            <div class="bili-parts-bar" id="biliPartsBar">
-              <span style="font-weight:700;color:var(--text);">B站分P批量</span>
-              <span>P</span>
-              <input class="mini-num" id="biliStartP" type="number" min="1" max="9999" value="1">
-              <span>~</span>
-              <input class="mini-num" id="biliEndP" type="number" min="1" max="9999" value="5">
-              <button class="btn btn-sm" type="button" id="checkPartsBtn" onclick="inspectBiliParts()">查总集数</button>
-              <button class="btn btn-sm btn-primary" type="button" onclick="expandBiliParts()">展开分P</button>
-              <span id="biliPartsInfo" style="margin-left:auto;font-size:11.5px;"></span>
+
+            <!-- Sub-tab A: Links -->
+            <div id="feedPaneLinks" style="display:flex;flex-direction:column;flex:1;">
+              <textarea class="link-box" id="linkInput" placeholder="支持 B站、YouTube、arXiv 论文与技术博客，每行一条：&#10;https://www.bilibili.com/video/BVxxxxxxxx/?p=1&#10;https://arxiv.org/abs/1706.03762&#10;https://example.com/tech-article"></textarea>
+              <div class="bili-parts-bar" id="biliPartsBar">
+                <span style="font-weight:700;color:var(--text);">B站分P</span>
+                <span>P</span>
+                <input class="mini-num" id="biliStartP" type="number" min="1" max="9999" value="1">
+                <span>~</span>
+                <input class="mini-num" id="biliEndP" type="number" min="1" max="9999" value="5">
+                <button class="btn btn-sm" type="button" id="checkPartsBtn" onclick="inspectBiliParts()">查总集数</button>
+                <button class="btn btn-sm btn-primary" type="button" onclick="expandBiliParts()">展开分P</button>
+                <span id="biliPartsInfo" style="margin-left:auto;font-size:11.5px;"></span>
+              </div>
+              <div class="link-preview" id="linkPreview">
+                <span style="font-size:12px;color:var(--muted);">等待粘贴 B站、YouTube、arXiv 或网页链接…</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+                <button class="btn btn-sm" onclick="clearLinks()">清空</button>
+                <button class="btn btn-primary" id="submitLinksBtn" onclick="submitLinks()">立即投放链接</button>
+              </div>
             </div>
-            <div class="link-preview" id="linkPreview">
-              <span style="font-size:12px;color:var(--muted);">等待粘贴 B站、YouTube、arXiv 或网页链接…</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
-              <button class="btn btn-sm" onclick="clearLinks()">清空</button>
-              <button class="btn btn-primary" id="submitLinksBtn" onclick="submitLinks()">立即投放链接</button>
+
+            <!-- Sub-tab B: Quick Text Note -->
+            <div id="feedPaneNote" style="display:none;flex-direction:column;flex:1;gap:8px;">
+              <input class="input" id="quickNoteTitle" type="text" placeholder="笔记主题（可选，留空自动提取首行）">
+              <textarea class="link-box" id="quickNoteBody" style="height:126px;font-family:inherit;" placeholder="直接粘贴一段课堂记录、公式推导或网页文字，无需保存为文件，自动生成 Obsidian 微课 + Anki 闪卡…" oninput="updateQuickNoteCount()"></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+                <span id="quickNoteCount" style="font-size:11.5px;color:var(--muted);">0 字（至少 15 字）</span>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-sm" type="button" onclick="clearQuickNote()">清空</button>
+                  <button class="btn btn-primary" id="submitQuickNoteBtn" type="button" onclick="submitQuickNote()">立即投喂笔记</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -303,7 +325,7 @@
           <div class="card-head">
             <div>
               <h2>收件夹当前文件</h2>
-              <p>已投放进 AI收件夹 的原始资料（后台自动扫描并跳过已完成的重复文件）</p>
+              <p>已投放进 AI收件夹 的原始资料（后台自动扫描并跳过已完成文件）</p>
             </div>
             <div class="head-tools">
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllInbox" onchange="toggleSelectAll('inbox', this.checked)">全选</label>
@@ -312,7 +334,7 @@
               <button class="btn btn-sm" onclick="refreshState(true)">刷新</button>
             </div>
           </div>
-          <div id="lastLogBar" style="display:none;margin-bottom:10px;padding:8px 12px;border-radius:9px;background:var(--surface-soft);border:1px solid var(--border);font-size:12px;color:var(--muted);cursor:pointer;" onclick="switchPage('logs')" title="点击查看完整运行日志"></div>
+          <div id="lastLogBar" style="display:none;margin-bottom:9px;padding:7px 11px;border-radius:9px;background:var(--surface-soft);border:1px solid var(--border);font-size:12px;color:var(--muted);cursor:pointer;" onclick="switchPage('logs')" title="点击查看完整运行日志"></div>
           <div class="list" id="inboxList">
             <div class="empty">加载中…</div>
           </div>
@@ -325,7 +347,7 @@
           <div class="card-head">
             <div>
               <h2>已处理与进行中的学习成果</h2>
-              <p>支持预览/单删卡片、直达 Obsidian 讲义与导图、以及多选批量同步删除</p>
+              <p>支持卡片翻面自测/在线编辑、直达 Obsidian 讲义与导图、以及多选批量同步删除</p>
             </div>
             <div class="head-tools">
               <button class="btn btn-sm btn-primary" id="examPackProgressBtn" onclick="generateExamPack('progress')" title="根据勾选的课程（不勾选则取最近 5 门）一键生成考前 1 页纸速查表 + 10 道模拟自测题">📝 考前速查/模拟卷</button>
@@ -364,7 +386,7 @@
             <div class="card-head">
               <div>
                 <h2>高频遗忘知识点 Top 6</h2>
-                <p>考前优先回看这些高频按「重来」的卡片</p>
+                <p>考前优先回看这些高频按「重来」的卡片（已自动美化数学公式）</p>
               </div>
             </div>
             <div id="weakTopCards" class="list"><div class="empty" style="padding:14px;">暂无统计</div></div>
@@ -391,15 +413,16 @@
         </div>
       </section>
 
-      <!-- Page 4: Logs -->
+      <!-- Page 4: Color-Coded Logs + Search -->
       <section class="page" id="page-logs">
         <div class="card" style="margin-bottom:14px;">
           <div class="card-head">
             <div>
               <h2>后台实时日志（watcher.log）</h2>
-              <p>自动去重离线刷屏并保留最新 500 行记录</p>
+              <p>按状态自动高亮（成功绿 / 暂缓黄 / 错误红），支持关键字过滤</p>
             </div>
             <div class="head-tools">
+              <input class="search-input" id="logSearchInput" type="text" style="min-width:170px;width:200px;padding:5px 10px;" placeholder="过滤日志关键字…" oninput="renderLogBox()">
               <button class="btn btn-sm btn-danger" onclick="clearLogs()">清空日志</button>
               <button class="btn btn-sm" onclick="refreshLogs()">刷新日志</button>
             </div>
@@ -417,99 +440,111 @@
         </div>
       </section>
 
-      <!-- Page 5: Settings -->
+      <!-- Page 5: 4-Tab Organized Settings + Floating Unsaved Bar + Storage Maintenance -->
       <section class="page" id="page-settings">
-        <div class="form-grid">
-          <div class="card">
-            <div class="card-head">
-              <div><h2>AI 后端与学习画像</h2><p>支持多 AI 后端切换与自定义学科/制卡语言</p></div>
-              <button class="btn btn-sm" id="testProviderBtn" onclick="testProvider()">测试连接</button>
-            </div>
+        <div class="settings-nav">
+          <div class="seg-tabs" id="settingsTabs">
+            <button class="seg-tab active" data-stab="ai" type="button" onclick="switchSettingsTab('ai')">🤖 AI 引擎与画像</button>
+            <button class="seg-tab" data-stab="voice" type="button" onclick="switchSettingsTab('voice')">🎙️ 制卡与语音</button>
+            <button class="seg-tab" data-stab="desktop" type="button" onclick="switchSettingsTab('desktop')">☁️ 同步与桌面</button>
+            <button class="seg-tab" data-stab="storage" type="button" onclick="switchSettingsTab('storage')">💾 存储与维护</button>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" onclick="saveSettings()">保存设置并生效</button>
+        </div>
 
-            <div class="field">
-              <label for="setProvider">AI 后端引擎</label>
-              <select id="setProvider" onchange="syncProviderUI()"></select>
-            </div>
-
-            <div class="field" id="agyModelField">
-              <label for="setModel">Antigravity Gemini 模型</label>
-              <select id="setModel"></select>
-            </div>
-
-            <div id="customProviderBox" class="sub-box" style="display:none;">
-              <div class="field" id="apiBaseField">
-                <label for="setApiBase">API Base URL</label>
-                <input class="input" id="setApiBase" type="text" placeholder="例如 https://api.deepseek.com/v1">
+        <!-- Settings Tab 1: AI & Persona -->
+        <div class="settings-pane active" id="stab-ai">
+          <div class="form-grid">
+            <div class="card">
+              <div class="card-head">
+                <div><h2>AI 后端引擎</h2><p>支持 Antigravity / OpenAI 兼容 / 本地 Ollama</p></div>
+                <button class="btn btn-sm" id="testProviderBtn" onclick="testProvider()">测试连接</button>
               </div>
-              <div class="field" id="apiKeyField">
-                <label for="setApiKey">API Key</label>
-                <input class="input" id="setApiKey" type="password" placeholder="sk-...">
+              <div class="field">
+                <label for="setProvider">AI 后端引擎</label>
+                <select id="setProvider" onchange="syncProviderUI()"></select>
               </div>
-              <div class="field" id="ollamaUrlField" style="display:none;">
-                <label for="setOllamaUrl">Ollama 服务地址</label>
-                <input class="input" id="setOllamaUrl" type="text" placeholder="http://127.0.0.1:11434">
+              <div class="field" id="agyModelField">
+                <label for="setModel">Antigravity Gemini 模型</label>
+                <select id="setModel"></select>
+              </div>
+              <div id="customProviderBox" class="sub-box" style="display:none;">
+                <div class="field" id="apiBaseField">
+                  <label for="setApiBase">API Base URL</label>
+                  <input class="input" id="setApiBase" type="text" placeholder="例如 https://api.deepseek.com/v1">
+                </div>
+                <div class="field" id="apiKeyField">
+                  <label for="setApiKey">API Key</label>
+                  <input class="input" id="setApiKey" type="password" placeholder="sk-...">
+                </div>
+                <div class="field" id="ollamaUrlField" style="display:none;">
+                  <label for="setOllamaUrl">Ollama 服务地址</label>
+                  <input class="input" id="setOllamaUrl" type="text" placeholder="http://127.0.0.1:11434">
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label for="setCustomModel">模型名称</label>
+                  <input class="input" id="setCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+                </div>
               </div>
               <div class="field" style="margin-bottom:0;">
-                <label for="setCustomModel">模型名称</label>
-                <input class="input" id="setCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+                <label for="setDaily">每日 AI 请求上限（0 表示不限）</label>
+                <input class="input" id="setDaily" type="number" min="0" max="999" value="12">
               </div>
             </div>
 
-            <div class="field">
-              <label>快捷学科预设（点击一键填充下方画像与语言）</label>
-              <div class="preset-row" id="presetButtons"></div>
-            </div>
-
-            <div class="field">
-              <label for="setPersona">学习者学科画像</label>
-              <textarea class="input" id="setPersona" rows="2" placeholder="例如：高校理工科学生，注重概念辨析、公式适用条件与核心推导"></textarea>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="card">
+              <div class="card-head"><div><h2>学习画像与制卡风格</h2><p>按学科和考试场景自由定制提示词</p></div></div>
               <div class="field">
-                <label for="setCardLang">制卡语言模式</label>
-                <select id="setCardLang">
-                  <option value="en_exam">全英文考试（英问英答+中文解析）</option>
-                  <option value="bilingual">中英双语（保留关键英文术语）</option>
-                  <option value="zh">纯中文精读与复习</option>
-                </select>
+                <label>快捷学科预设（点击一键填充下方画像）</label>
+                <div class="preset-row" id="presetButtons"></div>
               </div>
               <div class="field">
-                <label for="setCardType">Anki 卡片模板模式</label>
-                <select id="setCardType">
-                  <option value="basic">问答题（正面提问 / 背面答案）</option>
-                  <option value="cloze">填空题（Cloze {{c1::...}} 挖空）</option>
-                </select>
+                <label for="setPersona">学习者学科画像</label>
+                <textarea class="input" id="setPersona" rows="3" placeholder="例如：高校理工科学生，注重概念辨析、公式适用条件与核心推导"></textarea>
               </div>
-            </div>
-
-            <div class="field" style="margin-bottom:4px;">
-              <label for="setDaily">每日 AI 请求上限（0 表示不限）</label>
-              <input class="input" id="setDaily" type="number" min="0" max="999" value="12">
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <small id="connInfo">--</small>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div class="field" style="margin-bottom:0;">
+                  <label for="setCardLang">制卡语言模式</label>
+                  <select id="setCardLang">
+                    <option value="en_exam">全英文考试（英问英答+中文解析）</option>
+                    <option value="bilingual">中英双语（保留关键英文术语）</option>
+                    <option value="zh">纯中文精读与复习</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label for="setCardType">Anki 卡片模板模式</label>
+                  <select id="setCardType">
+                    <option value="basic">问答题（正面提问 / 背面答案）</option>
+                    <option value="cloze">填空题（Cloze {{c1::...}} 挖空）</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
+        </div>
 
+        <!-- Settings Tab 2: Quality & TTS -->
+        <div class="settings-pane" id="stab-voice">
           <div class="card">
-            <div class="card-head"><div><h2>语音、桌面通知与模块开关</h2><p>按需开启模块，保存后自动生效</p></div></div>
+            <div class="card-head"><div><h2>制卡严谨度与英文语音合成</h2><p>控制 AI 复核轮数与 Edge 神经语音 / SAPI 发音</p></div></div>
             <div class="toggle-row">
               <div><div class="t-title">双轮严谨复核（关闭则单轮极速模式）</div><div class="t-sub">重要考试建议开启以防幻觉；普通博客/速览关闭可提速 1 倍、省一半 AI 额度</div></div>
               <label class="switch"><input type="checkbox" id="setStrictAudit" checked><span class="slider"></span></label>
             </div>
             <div class="toggle-row">
-              <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">给 Anki 卡片正反面自动合成英文朗读音频</div></div>
+              <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">给 Anki 卡片正反面自动合成英文朗读音频（已支持 5 路并发加速）</div></div>
               <label class="switch"><input type="checkbox" id="setSpeech" onchange="syncTtsControls()"><span class="slider"></span></label>
             </div>
             <div id="ttsSubBox" class="sub-box">
-              <div class="field" style="margin-bottom:10px;">
-                <label for="setTtsEngine">语音引擎</label>
-                <select id="setTtsEngine" onchange="syncTtsControls()"></select>
-              </div>
-              <div class="field" id="ttsVoiceField" style="margin-bottom:10px;">
-                <label for="setTtsVoice">Edge 神经语音音色</label>
-                <select id="setTtsVoice"></select>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="field" style="margin-bottom:8px;">
+                  <label for="setTtsEngine">语音引擎</label>
+                  <select id="setTtsEngine" onchange="syncTtsControls()"></select>
+                </div>
+                <div class="field" id="ttsVoiceField" style="margin-bottom:8px;">
+                  <label for="setTtsVoice">Edge 神经语音音色</label>
+                  <select id="setTtsVoice"></select>
+                </div>
               </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;">
@@ -518,6 +553,13 @@
                 <button class="btn btn-sm" type="button" id="previewTtsBtn" onclick="previewTts()">🔊 试听当前音色</button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Settings Tab 3: Sync & Desktop -->
+        <div class="settings-pane" id="stab-desktop">
+          <div class="card">
+            <div class="card-head"><div><h2>云端同步、自动化模块与桌面行为</h2><p>自定义后台自动化任务与托盘提醒</p></div></div>
             <div class="toggle-row">
               <div><div class="t-title">错题自动强化</div><div class="t-sub">扫描「重来」卡片并生成迁移变式练习</div></div>
               <label class="switch"><input type="checkbox" id="setPractice"><span class="slider"></span></label>
@@ -535,13 +577,66 @@
               <label class="switch"><input type="checkbox" id="setToast"><span class="slider"></span></label>
             </div>
             <div class="toggle-row">
-              <div><div class="t-title">关闭窗口时最小化到系统托盘</div><div class="t-sub">开启后点关闭按钮隐藏至右下角托盘图标，右键可退出</div></div>
+              <div><div class="t-title">关闭窗口时最小化到系统托盘</div><div class="t-sub">开启后点关闭按钮隐藏至右下角托盘图标，右键可随时恢复或退出</div></div>
               <label class="switch"><input type="checkbox" id="setTray"><span class="slider"></span></label>
             </div>
           </div>
         </div>
-        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px;">
-          <button class="btn btn-primary" onclick="saveSettings()">保存设置并生效</button>
+
+        <!-- Settings Tab 4: Storage & Maintenance -->
+        <div class="settings-pane" id="stab-storage">
+          <div class="card" style="margin-bottom:14px;">
+            <div class="card-head">
+              <div><h2>本地缓存与磁盘占用</h2><p>清理语音与临时缓存绝不会影响已入库的 Anki 卡片与 Obsidian 笔记</p></div>
+              <button class="btn btn-sm" type="button" onclick="loadStorageStats()">🔄 刷新统计</button>
+            </div>
+            <div class="storage-grid">
+              <div class="storage-tile">
+                <div class="st-lbl">语音缓存 (MP3)</div>
+                <div class="st-val" id="stVoiceSize">--</div>
+                <div class="st-sub" id="stVoiceCnt">-- 个音频</div>
+              </div>
+              <div class="storage-tile">
+                <div class="st-lbl">日志与临时文件</div>
+                <div class="st-val" id="stTempSize">--</div>
+                <div class="st-sub" id="stTempCnt">-- 个文件</div>
+              </div>
+              <div class="storage-tile">
+                <div class="st-lbl">local-state 总计</div>
+                <div class="st-val" id="stTotalSize">--</div>
+                <div class="st-sub" id="stTotalCnt">-- 个文件</div>
+              </div>
+              <div class="storage-tile">
+                <div class="st-lbl">Whisper 模型缓存</div>
+                <div class="st-val" id="stWhisperSize">--</div>
+                <div class="st-sub">本地语音转写模型</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-sm" type="button" onclick="clearAppCache('voice')">🧹 清理语音缓存</button>
+              <button class="btn btn-sm" type="button" onclick="clearAppCache('temp')">🧹 清理日志与临时文件</button>
+              <button class="btn btn-sm btn-danger" type="button" onclick="clearAppCache('all')">🧹 一键清理全部缓存</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>当前仓库与连接信息</h2><p id="connInfo">--</p></div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-sm" type="button" onclick="reopenOnboardingWizard()">🧭 重新打开 3 步配置向导</button>
+                <button class="btn btn-sm" type="button" onclick="openFolder('app')">📂 打开程序目录</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Unsaved Changes Bar -->
+        <div class="dirty-bar" id="dirtyBar">
+          <span style="font-size:13px;font-weight:700;color:var(--text);">⚡ 检测到未保存的设置更改</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" type="button" onclick="revertSettings()">还原更改</button>
+            <button class="btn btn-sm btn-primary" type="button" onclick="saveSettings()">保存设置并生效</button>
+          </div>
         </div>
       </section>
     </div>

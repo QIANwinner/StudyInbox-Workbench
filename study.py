@@ -55,7 +55,7 @@ CONFIG = HOME / "settings.json"
 DB = HOME / "local-state"
 WIDTH = 8
 AC = "http://127.0.0.1:8765"
-EXT = {".pdf",".pptx",".docx",".png",".jpg",".jpeg",".webp"} | courses.MEDIA | courses.SUBS | courses.LINKS
+EXT = {".pdf",".pptx",".docx",".md",".png",".jpg",".jpeg",".webp"} | courses.MEDIA | courses.SUBS | courses.LINKS
 def stamp(s):
     return hashlib.sha256(s.encode()).hexdigest()
 def digest(p):
@@ -296,6 +296,7 @@ def generate(doc,first,last,prior,state,on_stage=None,cfg=None,cancel_check=None
 
 def document(src,state):
     ext=src.suffix.lower()
+    if ext==".md":return web_ingest.LocalTextDoc(src)
     m_pdf=_pdf()
     if ext==".pdf":return m_pdf.open(str(src))
     if ext in {".pptx",".docx"}:

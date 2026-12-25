@@ -272,17 +272,18 @@ class _WebPage:
     def __init__(self, idx: int, text: str):
         self.idx = idx
         self.text = text
-        self.rect = pdf.Rect(0, 0, 940, 1160)
+        self.rect = _pdf().Rect(0, 0, 940, 1160)
 
     def get_text(self) -> str:
         return self.text
 
     def get_pixmap(self, **opts):
-        with pdf.open() as tmp:
+        m_pdf = _pdf()
+        with m_pdf.open() as tmp:
             p = tmp.new_page(width=940, height=1160)
-            p.insert_text((30, 42), f"Web Article Section {self.idx + 1}", fontname="hebo", fontsize=20)
+            p.insert_text((30, 42), f"Section {self.idx + 1}", fontname="hebo", fontsize=20)
             lines = "\n".join(textwrap.wrap(self.text[:2500], width=54))
-            p.insert_textbox(pdf.Rect(30, 80, 910, 1140), lines, fontname="china-s", fontsize=15, lineheight=1.35)
+            p.insert_textbox(m_pdf.Rect(30, 80, 910, 1140), lines, fontname="china-s", fontsize=15, lineheight=1.35)
             return p.get_pixmap(**opts)
 
 
@@ -303,6 +304,49 @@ class WebArticleDoc:
             say(f"正在抓取网页文章正文：{url[:60]}…")
             self.title, self.pages = _fetch_article(url)
             put(cache, {"title": self.title, "url": url, "pages": self.pages})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def __len__(self):
+        return len(self.pages)
+
+    def __getitem__(self, i):
+        return _WebPage(i, self.pages[i])
+
+
+class LocalTextDoc:
+    """Text-only document wrapper for local Markdown / quick-pasted text notes."""
+
+    needs_pass = False
+    text_only = True
+    url = ""
+
+    def __init__(self, src: Path):
+        raw = src.read_bytes()
+        text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", errors="replace").strip()
+        if len(text) < 15:
+            raise RuntimeError("文本笔记内容过短，请至少输入 15 个字符。")
+        first_line = text.splitlines()[0].strip()
+        self.title = first_line.lstrip("# ").strip()[:90] if first_line.startswith("#") else src.stem
+        paras = [p.strip() for p in re.split(r"\n{2,}", text) if p.strip()]
+        pages = []
+        cur = []
+        cur_len = 0
+        for para in paras:
+            if cur and cur_len + len(para) > 2400:
+                pages.append("\n\n".join(cur))
+                cur = [para]
+                cur_len = len(para)
+            else:
+                cur.append(para)
+                cur_len += len(para) + 2
+        if cur:
+            pages.append("\n\n".join(cur))
+        self.pages = pages[:40] or [text[:2400]]
 
     def __enter__(self):
         return self
