@@ -1,4 +1,5 @@
 """StudyInbox 2.0 Desktop Workbench (pywebview + Antigravity Gemini)."""
+import base64
 import ctypes
 import datetime
 import hashlib
@@ -16,6 +17,7 @@ import webview
 from webview.dom import DOMEventHandler
 
 import courses
+import enrich
 import study
 
 HOME = Path(__file__).resolve().parent
@@ -396,6 +398,11 @@ class Api:
             "config": cfg,
             "theme": cfg.get("theme", "dark"),
             "models": [{"id": m[0], "label": m[1]} for m in MODELS],
+            "tts_engines": [
+                {"id": "edge", "label": "Edge 神经语音（自然真人 · 免 Key · 断网自动降级）"},
+                {"id": "sapi", "label": "Windows 本地离线 SAPI（完全离线）"},
+            ],
+            "tts_voices": [{"id": v[0], "label": v[1]} for v in enrich.EDGE_VOICES],
             "watcher_running": watcher_on,
             "last_log": last_log,
             "live_progress": live_prog,
@@ -509,7 +516,33 @@ class Api:
             ident = study.stamp("course:" + u)
             done = (study.DB / ident / "finished").exists()
             parsed.append({"url": u, "platform": platform, "done": done})
-        return {"ok": True, "links": parsed}
+        return {"ok": True, "links": parsed, "bili_base": courses.bilibili_base(text or "")}
+
+    def inspect_bilibili_parts(self, text: str) -> dict:
+        try:
+            info = courses.bilibili_part_count(text or "")
+            return {"ok": True, **info}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def expand_bilibili_parts(self, text: str, start_p: int, end_p: int) -> dict:
+        try:
+            urls = courses.expand_bilibili_parts(text or "", int(start_p), int(end_p), max_parts=30)
+            return {"ok": True, "urls": urls, "count": len(urls)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def preview_tts(self, engine: str = "edge", voice: str = "en-US-JennyNeural") -> dict:
+        try:
+            sample = "Study Inbox. Voltage equals current times resistance."
+            p = enrich.speak(sample, study.DB / "voice-cache", engine=engine or "edge", voice=voice or "en-US-JennyNeural")
+            if not p or not p.is_file():
+                return {"ok": False, "error": "未能生成试听音频"}
+            actual = "edge" if p.name.startswith("si_en_edge_") else "sapi"
+            b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+            return {"ok": True, "audio_uri": "data:audio/mpeg;base64," + b64, "actual_engine": actual, "filename": p.name}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def submit_links(self, text: str) -> dict:
         cfg = self._config()
@@ -546,10 +579,14 @@ class Api:
             cfg["daily"] = daily
         if "ai_model" in patch and str(patch["ai_model"]).strip():
             cfg["ai_model"] = str(patch["ai_model"]).strip()
+        if "tts_engine" in patch and patch["tts_engine"] in ("edge", "sapi"):
+            cfg["tts_engine"] = patch["tts_engine"]
+        if "tts_voice" in patch and str(patch["tts_voice"]).strip():
+            cfg["tts_voice"] = str(patch["tts_voice"]).strip()
         if "theme" in patch and patch["theme"] in ("dark", "light"):
             cfg["theme"] = patch["theme"]
             _set_win_dark_titlebar(self._window, cfg["theme"] == "dark")
-        for key in ("speech", "practice", "video", "cloud"):
+        for key in ("speech", "speech_english_only", "practice", "video", "cloud"):
             if key in patch:
                 cfg[key] = bool(patch[key])
         study.put(study.CONFIG, cfg)

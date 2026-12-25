@@ -31,6 +31,45 @@ def urls(path):
     return links_in(text)
 def links_in(text):
     return list(dict.fromkeys(url for r in re.findall(r'https?://[^\s<>"，。；【】）]+',text) if (url:=canonical(r.rstrip(").,;")))))
+def bilibili_base(text):
+    for url in links_in(text or ""):
+        m=re.match(r"^(https://www\.bilibili\.com/video/(?:BV[A-Za-z0-9]{10}|av[0-9]+))",url)
+        if m:return m.group(1)
+    m=re.search(r"\b(BV[A-Za-z0-9]{10})\b",text or "")
+    if m:return "https://www.bilibili.com/video/"+m.group(1)
+    return ""
+def expand_bilibili_parts(text,start_p,end_p,max_parts=30):
+    base=bilibili_base(text)
+    if not base:raise ValueError("未在输入中找到有效的 B站 BV / av 视频链接。")
+    start_p=int(start_p);end_p=int(end_p)
+    if start_p<1 or end_p<start_p:raise ValueError("分 P 范围无效，请确保 1 ≤ 起始 P ≤ 结束 P。")
+    if end_p-start_p+1>max_parts:raise ValueError(f"单次最多展开 {max_parts} 集分 P，请分批投放以防误占额度。")
+    return [f"{base}/?p={p}" for p in range(start_p,end_p+1)]
+def bilibili_part_count(text):
+    base=bilibili_base(text)
+    if not base:raise ValueError("未识别到 B站 BV / av 链接。")
+    vid=base.rsplit("/",1)[-1]
+    query=("bvid="+vid) if vid.startswith("BV") else ("aid="+vid[2:])
+    from urllib.request import Request,urlopen
+    req=Request("https://api.bilibili.com/x/player/pagelist?"+query,headers={"User-Agent":"Mozilla/5.0"})
+    with urlopen(req,timeout=8) as resp:
+        data=json.loads(resp.read().decode("utf-8","replace"))
+    if data.get("code")!=0 or not isinstance(data.get("data"),list):
+        raise RuntimeError(data.get("message") or "无法获取 B站分 P 列表")
+    parts=[{"page":int(x.get("page",i+1)),"title":str(x.get("part","")).strip()} for i,x in enumerate(data["data"])]
+    return {"base":base,"vid":vid,"count":len(parts),"parts":parts[:50]}
+def fetch_title(url):
+    if not url:return ""
+    try:
+        args=[sys.executable,"-m","yt_dlp","--ignore-config","--no-playlist","--no-warnings",
+              "--skip-download","--socket-timeout","15","--print","%(title)s","--",url]
+        r=subprocess.run(args,capture_output=True,timeout=25,stdin=subprocess.DEVNULL)
+        out=(getattr(r,"stdout",b"") or b"").decode("utf-8","replace").strip()
+        if getattr(r,"returncode",1)==0 and out:
+            first=out.splitlines()[0].strip()
+            if first and first.upper()!="NA":return first[:120]
+    except Exception:pass
+    return ""
 def ts(t):
     h,r=divmod(max(0,int(t)),3600);m,s=divmod(r,60)
     return f"{h:02d}:{m:02d}:{s:02d}"
@@ -158,15 +197,16 @@ class Page:
 class Course:
     needs_pass=False
     def __init__(self,src,state,put,get,say,url="",on_progress=None):
-        self.url=url;self.media=None
+        self.url=url;self.media=None;self.title=""
         index=state/"segments.data"
         if src and src.suffix.lower() in MEDIA:self.media=src
         if index.exists():
-            info=get(index);self.blocks=info["blocks"];self.mode=info["mode"]
+            info=get(index);self.blocks=info["blocks"];self.mode=info["mode"];self.title=info.get("title","")
         else:
             if url:
                 say("正在获取公开课程的字幕或音频…")
                 if on_progress:on_progress("fetch","正在获取课程字幕或音频…",2,12,10,105)
+                self.title=fetch_title(url)
                 rows,audio=pull(state,url)
             elif src.suffix.lower() in SUBS:
                 rows=cues(src);audio=None
@@ -180,7 +220,7 @@ class Course:
             self.mode="字幕" if rows else "自动转写"
             if not rows and audio:rows=transcribe(audio,state,put,get,say,on_progress=on_progress)
             self.blocks=split(rows)
-            put(index,dict(blocks=self.blocks,mode=self.mode))
+            put(index,dict(blocks=self.blocks,mode=self.mode,title=self.title))
             if url and audio and audio.parent==state:audio.unlink(missing_ok=True)
     def label(self,i,j=None):
         return ts(self.blocks[i-1]['a'])+"–"+ts(self.blocks[(j or i)-1]['b'])

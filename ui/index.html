@@ -275,6 +275,19 @@
     background: var(--brand-soft); color: var(--brand); font-weight: 600;
   }
   .link-tag.done { background: var(--surface-soft); color: var(--muted); text-decoration: line-through; }
+  .bili-parts-bar {
+    display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-bottom: 10px; padding: 8px 10px; border-radius: 9px;
+    background: var(--surface-soft); border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .bili-parts-bar.show { display: flex; }
+  .mini-num {
+    width: 52px; padding: 4px 6px; border: 1px solid var(--border);
+    border-radius: 7px; background: var(--input-bg); color: var(--text);
+    font-size: 12px; text-align: center; outline: none;
+  }
+  .mini-num:focus { border-color: var(--brand); }
 
   /* Lists */
   .list { display: flex; flex-direction: column; gap: 8px; }
@@ -627,6 +640,16 @@
               </div>
             </div>
             <textarea class="link-box" id="linkInput" placeholder="示例：&#10;https://www.bilibili.com/video/BVxxxxxxxx/?p=1&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx&#10;&#10;支持直接粘贴带标题的 B站分享文案，会自动提取链接"></textarea>
+            <div class="bili-parts-bar" id="biliPartsBar">
+              <span style="font-weight:700;color:var(--text);">B站分P批量</span>
+              <span>P</span>
+              <input class="mini-num" id="biliStartP" type="number" min="1" max="9999" value="1">
+              <span>~</span>
+              <input class="mini-num" id="biliEndP" type="number" min="1" max="9999" value="5">
+              <button class="btn btn-sm" type="button" id="checkPartsBtn" onclick="inspectBiliParts()">查总集数</button>
+              <button class="btn btn-sm btn-primary" type="button" onclick="expandBiliParts()">展开分P</button>
+              <span id="biliPartsInfo" style="margin-left:auto;font-size:11.5px;"></span>
+            </div>
             <div class="link-preview" id="linkPreview">
               <span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>
             </div>
@@ -742,10 +765,26 @@
           </div>
 
           <div class="card">
-            <div class="card-head"><div><h2>功能开关</h2><p>按需开启或关闭模块</p></div></div>
+            <div class="card-head"><div><h2>功能与语音开关</h2><p>按需开启模块，支持 Edge 神经语音自然美音/英音</p></div></div>
             <div class="toggle-row">
-              <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">Windows 英文语音 + FFmpeg 自动给卡正反面配音</div></div>
-              <label class="switch"><input type="checkbox" id="setSpeech"><span class="slider"></span></label>
+              <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">给 Anki 卡片正反面自动合成英文朗读音频</div></div>
+              <label class="switch"><input type="checkbox" id="setSpeech" onchange="syncTtsControls()"><span class="slider"></span></label>
+            </div>
+            <div id="ttsSubBox" style="padding:10px 12px;margin:6px 0 8px;border-radius:10px;background:var(--row-bg);border:1px solid var(--border);">
+              <div class="field" style="margin-bottom:10px;">
+                <label for="setTtsEngine">语音引擎</label>
+                <select id="setTtsEngine" onchange="syncTtsControls()"></select>
+              </div>
+              <div class="field" id="ttsVoiceField" style="margin-bottom:10px;">
+                <label for="setTtsVoice">Edge 神经语音音色</label>
+                <select id="setTtsVoice"></select>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+                  <input type="checkbox" class="row-check" id="setSpeechEnOnly">仅对英文卡片配音（跳过纯中文卡）
+                </label>
+                <button class="btn btn-sm" type="button" id="previewTtsBtn" onclick="previewTts()">🔊 试听当前音色</button>
+              </div>
             </div>
             <div class="toggle-row">
               <div><div class="t-title">错题自动强化</div><div class="t-sub">扫描「重来」卡片并生成英文变式练习</div></div>
@@ -1025,6 +1064,14 @@ function renderState(s) {
     sel.value = curModel;
     document.getElementById("setDaily").value = s.config.daily ?? 12;
     document.getElementById("setSpeech").checked = !!s.config.speech;
+    const engSel = document.getElementById("setTtsEngine");
+    engSel.innerHTML = (s.tts_engines || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
+    engSel.value = s.config.tts_engine || "edge";
+    const voiceSel = document.getElementById("setTtsVoice");
+    voiceSel.innerHTML = (s.tts_voices || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
+    voiceSel.value = s.config.tts_voice || "en-US-JennyNeural";
+    document.getElementById("setSpeechEnOnly").checked = s.config.speech_english_only !== false;
+    syncTtsControls();
     document.getElementById("setPractice").checked = !!s.config.practice;
     document.getElementById("setVideo").checked = !!s.config.video;
     document.getElementById("setCloud").checked = !!s.config.cloud;
@@ -1077,30 +1124,76 @@ async function pickFiles() {
 }
 
 let linkTimer = null;
+async function updateLinkPreview() {
+  const text = document.getElementById("linkInput").value;
+  const el = document.getElementById("linkPreview");
+  const bar = document.getElementById("biliPartsBar");
+  if (!text.trim()) {
+    el.innerHTML = '<span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>';
+    bar.classList.remove("show");
+    document.getElementById("biliPartsInfo").textContent = "";
+    return;
+  }
+  try {
+    const r = await api().parse_links(text);
+    bar.classList.toggle("show", !!r.bili_base);
+    if (!r.links.length) {
+      el.innerHTML = '<span style="font-size:12px;color:var(--err);">未识别到有效的 B站或 YouTube 单条视频链接</span>';
+    } else {
+      el.innerHTML = r.links.map(x =>
+        `<span class="link-tag ${x.done ? 'done' : ''}">${x.platform}${x.done ? ' (已处理)' : ''}</span>`
+      ).join("") + `<span style="font-size:12px;color:var(--muted);margin-left:4px;">共识别 ${r.links.length} 条</span>`;
+    }
+  } catch (_) {}
+}
 document.getElementById("linkInput").addEventListener("input", () => {
   clearTimeout(linkTimer);
-  linkTimer = setTimeout(async () => {
-    const text = document.getElementById("linkInput").value;
-    const el = document.getElementById("linkPreview");
-    if (!text.trim()) {
-      el.innerHTML = '<span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>';
+  linkTimer = setTimeout(updateLinkPreview, 180);
+});
+
+async function inspectBiliParts() {
+  const btn = document.getElementById("checkPartsBtn");
+  const info = document.getElementById("biliPartsInfo");
+  btn.disabled = true;
+  info.textContent = "查询中…";
+  try {
+    const r = await api().inspect_bilibili_parts(document.getElementById("linkInput").value);
+    if (!r.ok) {
+      info.textContent = "";
+      toast(r.error || "查询分 P 失败", "err");
       return;
     }
-    try {
-      const r = await api().parse_links(text);
-      if (!r.links.length) {
-        el.innerHTML = '<span style="font-size:12px;color:var(--err);">未识别到有效的 B站或 YouTube 单条视频链接</span>';
-      } else {
-        el.innerHTML = r.links.map(x =>
-          `<span class="link-tag ${x.done ? 'done' : ''}">${x.platform}${x.done ? ' (已处理)' : ''}</span>`
-        ).join("") + `<span style="font-size:12px;color:var(--muted);margin-left:4px;">共识别 ${r.links.length} 条</span>`;
-      }
-    } catch (_) {}
-  }, 180);
-});
+    info.textContent = `共 ${r.count} 集`;
+    document.getElementById("biliStartP").value = 1;
+    document.getElementById("biliEndP").value = Math.min(r.count, 5);
+    toast(`该 B站视频共 ${r.count} 集分 P（已自动预填 P1~P${Math.min(r.count, 5)}，可自行修改范围，单次上限 30 集）`, "ok");
+  } catch (e) {
+    info.textContent = "";
+    toast("查询失败：" + (e.message || e), "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function expandBiliParts() {
+  const text = document.getElementById("linkInput").value;
+  const s = parseInt(document.getElementById("biliStartP").value || "1", 10);
+  const e = parseInt(document.getElementById("biliEndP").value || "1", 10);
+  try {
+    const r = await api().expand_bilibili_parts(text, s, e);
+    if (!r.ok) { toast(r.error || "展开失败", "err"); return; }
+    document.getElementById("linkInput").value = r.urls.join("\n") + "\n";
+    toast(`已展开 P${s} ~ P${e}（共 ${r.count} 条链接），核对后点击「立即投放课程」即可`, "ok");
+    updateLinkPreview();
+  } catch (err) {
+    toast("展开失败：" + (err.message || err), "err");
+  }
+}
 
 function clearLinks() {
   document.getElementById("linkInput").value = "";
+  document.getElementById("biliPartsBar").classList.remove("show");
+  document.getElementById("biliPartsInfo").textContent = "";
   document.getElementById("linkPreview").innerHTML = '<span style="font-size:12px;color:var(--muted);">等待粘贴 B站或 YouTube 链接…</span>';
 }
 
@@ -1193,12 +1286,48 @@ async function checkQuota() {
   }
 }
 
+function syncTtsControls() {
+  const on = document.getElementById("setSpeech").checked;
+  const eng = document.getElementById("setTtsEngine").value || "edge";
+  const box = document.getElementById("ttsSubBox");
+  box.style.opacity = on ? "1" : "0.55";
+  document.getElementById("ttsVoiceField").style.display = eng === "edge" ? "flex" : "none";
+}
+
+let previewAudioObj = null;
+async function previewTts() {
+  const btn = document.getElementById("previewTtsBtn");
+  const engine = document.getElementById("setTtsEngine").value || "edge";
+  const voice = document.getElementById("setTtsVoice").value || "en-US-JennyNeural";
+  btn.disabled = true;
+  btn.textContent = "生成中…";
+  try {
+    const r = await api().preview_tts(engine, voice);
+    if (!r.ok) { toast(r.error || "试听失败", "err"); return; }
+    if (previewAudioObj) previewAudioObj.pause();
+    previewAudioObj = new Audio(r.audio_uri);
+    previewAudioObj.play().catch(() => {});
+    const note = (engine === "edge" && r.actual_engine === "sapi")
+      ? "Edge 网络暂不可用，已自动降级使用本地 SAPI 播放"
+      : `正在试听：${r.actual_engine === "edge" ? voice : "Windows 本地 SAPI"}`;
+    toast(note, "ok");
+  } catch (e) {
+    toast("试听失败：" + (e.message || e), "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🔊 试听当前音色";
+  }
+}
+
 async function saveSettings() {
   try {
     const patch = {
       ai_model: document.getElementById("setModel").value,
       daily: parseInt(document.getElementById("setDaily").value || "12", 10),
       speech: document.getElementById("setSpeech").checked,
+      tts_engine: document.getElementById("setTtsEngine").value,
+      tts_voice: document.getElementById("setTtsVoice").value,
+      speech_english_only: document.getElementById("setSpeechEnOnly").checked,
       practice: document.getElementById("setPractice").checked,
       video: document.getElementById("setVideo").checked,
       cloud: document.getElementById("setCloud").checked,

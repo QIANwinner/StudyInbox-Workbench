@@ -89,7 +89,9 @@ def setup():
     from tkinter.simpledialog import askinteger
     budget=askinteger("每日用量","每天最多发起几次 AI 请求？每 8 页或 8 个片段通常两次，每组错题也用两次。默认 12 次，填 0 不设此限制。\n实际可用量受你的套餐及额度约束。",initialvalue=12,minvalue=0)
     if budget is None:sys.exit(0)
-    c=dict(root=str(root),profile=p,model=name,fields=fields,cloud=cloud,daily=budget,speech=True,practice=True,video=True,ai_model="gemini-4-neon-medium",version=2)
+    c=dict(root=str(root),profile=p,model=name,fields=fields,cloud=cloud,daily=budget,speech=True,
+           tts_engine="edge",tts_voice="en-US-JennyNeural",speech_english_only=True,
+           practice=True,video=True,ai_model="gemini-4-neon-medium",theme="dark",version=2)
     try:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             enrich.speak("Study Inbox. English audio check.",Path(tmp))
@@ -272,12 +274,35 @@ def ashtml(s):
 def safe_md(s):
     s=re.sub(r"(?i)(?:https?|obsidian|file|javascript|data):","",s)
     return s.replace("<","&lt;").replace("![" ,"! [").replace("](","] (").replace("[[","[ [")
+def safe_label(name,limit=44):
+    s=re.sub(r'[<>:"/\\|?*\r\n\t]+',"_",str(name or ""))
+    s=s.replace("::","_").replace("：","_")
+    s=re.sub(r"\s+"," ",s).strip(" ._-")
+    s=re.sub(r"[^\w .()-]","_",s)
+    s=re.sub(r"_+","_",s).strip(" ._-")
+    return s[:limit].strip(" ._-") or "StudyItem"
 def one_batch(c,src,key,state,doc,a,b,previous,on_stage=None):
     file=state/f"{a:06d}.json"
     if not file.exists():
         say(f"{src.name} · {a}–{b} / {len(doc)} · 生成和复核")
         data=generate(doc,a,b,previous,state,on_stage=on_stage)
-        data.update(start=a,end=b,total=len(doc),filename=src.name,deck="AI学习::"+re.sub(r"[^\w .-]","_",src.stem)[:56]+"_"+key[:6],done=[],sync=False)
+        first_batch=state/"000001.json"
+        if first_batch.is_file() and first_batch!=file:
+            prev_meta=get(first_batch)
+            deck=prev_meta["deck"]
+            display_name=prev_meta["filename"]
+        elif isinstance(doc,courses.Course) and doc.url:
+            raw_title=(getattr(doc,"title","") or data.get("title","") or src.stem).strip()
+            clean_title=safe_label(raw_title,44)
+            pm=re.search(r"[?&]p=([1-9]\d*)",doc.url)
+            if pm and pm.group(1)!="1" and f"P{pm.group(1)}" not in clean_title.upper():
+                clean_title=safe_label(f"{clean_title}_P{pm.group(1)}",48)
+            deck="AI学习::"+clean_title+"_"+key[:6]
+            display_name=raw_title[:90]
+        else:
+            deck="AI学习::"+safe_label(src.stem,50)+"_"+key[:6]
+            display_name=src.name
+        data.update(start=a,end=b,total=len(doc),filename=display_name,deck=deck,done=[],sync=False)
         if isinstance(doc,courses.Course):
             data.update(locations={str(i):doc.label(i) for i in range(a,b+1)},links={str(i):doc.link(i) for i in range(a,b+1)},
                         range=doc.label(a,b),mode=doc.mode,source=doc.url)
