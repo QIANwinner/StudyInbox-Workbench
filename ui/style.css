@@ -425,6 +425,39 @@ html, body {
 .flashcard-q { font-size: 13.5px; font-weight: 700; margin-bottom: 6px; line-height: 1.5; }
 .flashcard-a { font-size: 13px; color: var(--brand); font-weight: 600; margin-bottom: 6px; line-height: 1.5; }
 .flashcard-r { font-size: 12px; color: var(--muted); line-height: 1.55; }
+.flashcard-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.flashcard-edit label { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.flashcard-edit textarea { width: 100%; resize: vertical; min-height: 54px; }
+
+/* Built-in 3-Step Visual Onboarding Wizard */
+.wizard-overlay {
+  display: none; position: fixed; inset: 0; z-index: 980;
+  background: var(--bg);
+  align-items: center; justify-content: center; padding: 24px;
+}
+.wizard-overlay.show { display: flex; }
+.wizard-card {
+  width: 100%; max-width: 640px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 18px; padding: 26px 28px;
+  box-shadow: var(--shadow);
+}
+.wizard-steps { display: flex; gap: 8px; margin: 14px 0 20px; }
+.wizard-step-pill {
+  flex: 1; text-align: center; padding: 7px 10px; border-radius: 10px;
+  font-size: 12px; font-weight: 700; color: var(--muted);
+  background: var(--surface-soft); border: 1px solid var(--border);
+}
+.wizard-step-pill.active { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); }
+.wizard-step-pill.done { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.wizard-pane { display: none; }
+.wizard-pane.active { display: block; }
+.wizard-status {
+  padding: 10px 13px; border-radius: 10px; font-size: 12.5px;
+  background: var(--row-bg); border: 1px solid var(--border); margin: 10px 0 14px;
+  line-height: 1.55;
+}
+.wizard-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; gap: 10px; }
 
 /* Toast & Drop Overlay */
 .toast-wrap { position: fixed; right: 22px; bottom: 20px; z-index: 999; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }

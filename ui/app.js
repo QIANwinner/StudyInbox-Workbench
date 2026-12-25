@@ -187,6 +187,12 @@ function renderState(s) {
     applyThemeUI(s.theme);
     themeLoaded = true;
   }
+  if (s.needs_setup) {
+    openOnboardingWizard(s);
+    return;
+  }
+  const wizEl = document.getElementById("onboardingOverlay");
+  if (wizEl) wizEl.classList.remove("show");
 
   const provName = { agy: "Antigravity Gemini", openai: "OpenAI 兼容 API", ollama: "本地 Ollama" }[s.config.ai_provider || "agy"] || "AI 引擎";
   document.getElementById("sidebarEngineTag").textContent = provName + " 驱动";
@@ -325,6 +331,7 @@ function populateSettings(s) {
   document.getElementById("setCardType").value = s.config.card_type || "basic";
   document.getElementById("setDaily").value = s.config.daily ?? 12;
 
+  document.getElementById("setStrictAudit").checked = s.config.strict_audit !== false;
   document.getElementById("setSpeech").checked = !!s.config.speech;
   const engSel = document.getElementById("setTtsEngine");
   engSel.innerHTML = (s.tts_engines || []).map(x => `<option value="${esc(x.id)}">${esc(x.label)}</option>`).join("");
@@ -505,7 +512,8 @@ async function submitLinks() {
   }
 }
 
-/* Card Preview & Single-Card Synced Delete */
+/* Card Preview, Inline Edit & Single-Card Synced Delete */
+let previewCardsCache = [];
 function openCardPreviewBtn(btn) { openCardPreview(decodeURIComponent(btn.dataset.id)); }
 async function openCardPreview(itemId) {
   activePreviewItemId = itemId;
@@ -515,32 +523,117 @@ async function openCardPreview(itemId) {
   try {
     const r = await api().get_item_cards(itemId);
     if (!r.ok) { body.innerHTML = `<div class="empty">${esc(r.error)}</div>`; return; }
+    previewCardsCache = r.cards || [];
     document.getElementById("cardPreviewTitle").textContent = `卡片预览 · ${r.title}`;
-    document.getElementById("cardPreviewSub").textContent = `共 ${r.cards.length} 张卡片（支持单卡试听英文发音与直接同步删除）`;
-    if (!r.cards.length) {
+    document.getElementById("cardPreviewSub").textContent = `共 ${previewCardsCache.length} 张卡片（支持在线编辑同步 Anki、试听发音与单卡删除）`;
+    if (!previewCardsCache.length) {
       body.innerHTML = '<div class="empty">该项目目前没有卡片</div>';
       return;
     }
-    body.innerHTML = r.cards.map((c, i) => `
+    renderPreviewCards(itemId);
+  } catch (e) {
+    body.innerHTML = `<div class="empty">读取失败：${esc(e.message || e)}</div>`;
+  }
+}
+function renderPreviewCards(itemId, editingPos = -1) {
+  const body = document.getElementById("cardPreviewBody");
+  body.innerHTML = previewCardsCache.map((c, i) => {
+    if (i === editingPos) {
+      return `
+        <div class="flashcard-item" style="border-color:var(--brand);">
+          <div class="flashcard-head">
+            <span class="pill processing">正在编辑 #${i + 1} · ${esc(c.location)}</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" onclick="renderPreviewCards('${esc(itemId)}', -1)">取消</button>
+              <button class="btn btn-sm btn-primary" id="saveCardBtn_${i}" onclick="saveEditedCard('${esc(itemId)}', ${i})">保存并同步 Anki</button>
+            </div>
+          </div>
+          <div class="flashcard-edit">
+            <label>正面问题（支持 $...$ 与 Cloze 语法）</label>
+            <textarea class="input" id="editCardQ_${i}">${esc(c.question)}</textarea>
+            <label>背面答案</label>
+            <textarea class="input" id="editCardA_${i}">${esc(c.answer)}</textarea>
+            <label>中文解析 / 易错点</label>
+            <textarea class="input" id="editCardR_${i}">${esc(c.reason)}</textarea>
+          </div>
+        </div>`;
+    }
+    return `
       <div class="flashcard-item">
         <div class="flashcard-head">
           <span class="pill ${c.synced ? 'done' : 'queued'}">#${i + 1} · ${esc(c.location)} · ${c.synced ? '已入库' : '排队中'}</span>
           <div style="display:flex;gap:6px;">
             ${c.spoken_question ? `<button class="btn btn-sm" data-spoken="${encodeURIComponent(c.spoken_question)}" onclick="playCardSpoken(this)">🔊 读题</button>` : ""}
+            <button class="btn btn-sm" onclick="renderPreviewCards('${esc(itemId)}', ${i})">✏️ 编辑</button>
             <button class="btn btn-sm btn-danger" onclick="deleteOneCard('${esc(itemId)}','${esc(c.batch)}',${c.index})">删除此卡</button>
           </div>
         </div>
         <div class="flashcard-q">Q：${esc(c.question)}</div>
         <div class="flashcard-a">A：${esc(c.answer)}</div>
         <div class="flashcard-r">解析：${esc(c.reason)}</div>
-      </div>
-    `).join("");
+      </div>`;
+  }).join("");
+}
+async function saveEditedCard(itemId, pos) {
+  const c = previewCardsCache[pos];
+  if (!c) return;
+  const q = document.getElementById(`editCardQ_${pos}`).value;
+  const a = document.getElementById(`editCardA_${pos}`).value;
+  const rsn = document.getElementById(`editCardR_${pos}`).value;
+  const btn = document.getElementById(`saveCardBtn_${pos}`);
+  btn.disabled = true;
+  btn.textContent = "同步中…";
+  try {
+    const res = await api().update_single_card(itemId, c.batch, c.index, q, a, rsn);
+    if (!res.ok) { toast(res.error || "保存失败", "err"); btn.disabled = false; btn.textContent = "保存并同步 Anki"; return; }
+    let msg = res.anki_updated > 0
+      ? (res.ankiweb_synced ? "已保存并同步更新 Anki 与 AnkiWeb！" : "已保存并更新本地 Anki 卡片！")
+      : "已保存到本地记录" + (res.warning ? `（Anki 未同步：${res.warning}）` : "");
+    toast(msg, "ok");
+    await openCardPreview(itemId);
   } catch (e) {
-    body.innerHTML = `<div class="empty">读取失败：${esc(e.message || e)}</div>`;
+    toast("保存失败：" + (e.message || e), "err");
+    btn.disabled = false;
+    btn.textContent = "保存并同步 Anki";
   }
 }
 function closeCardPreview() {
   document.getElementById("cardPreviewModal").classList.remove("show");
+}
+
+/* Skip Current Running Task */
+async function skipCurrentTask() {
+  const btn = document.getElementById("skipTaskBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "跳过中…"; }
+  try {
+    const r = await api().skip_current_task();
+    toast(r.ok ? r.message : (r.error || "跳过失败"), r.ok ? "ok" : "err");
+  } catch (e) {
+    toast("跳过失败：" + (e.message || e), "err");
+  } finally {
+    setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = "跳过本任务"; } }, 1500);
+  }
+}
+
+/* One-Click Exam Cheat Sheet & Mock Quiz */
+async function generateExamPack(sourcePage) {
+  const btnId = sourcePage === "drills" ? "examPackDrillsBtn" : "examPackProgressBtn";
+  const btn = document.getElementById(btnId);
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ AI 生成中…";
+  try {
+    const ids = sourcePage === "progress" ? [...selectedItems] : [];
+    const r = await api().generate_exam_pack(ids, true);
+    if (!r.ok) { toast(r.error || "生成失败", "err"); return; }
+    toast(`已生成《${r.title}》，正在 Obsidian 中打开…`, "ok");
+    if (r.md_rel) await openInObsidian(r.md_rel);
+  } catch (e) {
+    toast("生成考前速查表失败：" + (e.message || e), "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 async function playCardSpoken(btn) {
   const txt = decodeURIComponent(btn.dataset.spoken);
@@ -756,6 +849,7 @@ async function saveSettings() {
       card_lang: document.getElementById("setCardLang").value,
       card_type: document.getElementById("setCardType").value,
       daily: parseInt(document.getElementById("setDaily").value || "12", 10),
+      strict_audit: document.getElementById("setStrictAudit").checked,
       speech: document.getElementById("setSpeech").checked,
       tts_engine: document.getElementById("setTtsEngine").value,
       tts_voice: document.getElementById("setTtsVoice").value,
@@ -1005,6 +1099,8 @@ function tickLiveProgress() {
   }
   document.getElementById("liveProgFill").style.width = pct + "%";
   document.getElementById("liveProgPct").textContent = pct + "%";
+  const skipBtn = document.getElementById("skipTaskBtn");
+  if (skipBtn) skipBtn.style.display = isDone ? "none" : "inline-flex";
   const unitName = lp.kind === "course" ? "段" : (lp.kind === "web" ? "节" : "页");
   document.getElementById("liveProgDetail").textContent = lp.batch_total > 1 ? `批次 ${lp.batch_index}/${lp.batch_total}` : (lp.unit_total ? `共 ${lp.unit_total} ${unitName}` : "");
 
@@ -1015,6 +1111,184 @@ function tickLiveProgress() {
     if (isDone || i < idx) el.classList.add("done");
     else if (i === idx) el.classList.add("now");
   });
+}
+
+/* Built-in 3-Step Visual Onboarding Wizard */
+let wizStep = 1;
+let wizAnkiModels = [];
+let wizInited = false;
+
+function openOnboardingWizard(s) {
+  const ov = document.getElementById("onboardingOverlay");
+  if (!ov) return;
+  ov.classList.add("show");
+  if (!wizInited) {
+    wizInited = true;
+    const pSel = document.getElementById("wizProvider");
+    pSel.innerHTML = (s.providers || []).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+    pSel.value = "agy";
+    const mSel = document.getElementById("wizAgyModel");
+    mSel.innerHTML = (s.models || []).map(m => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+    const prSel = document.getElementById("wizPreset");
+    prSel.innerHTML = (s.presets || []).map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join("");
+    wizSyncProvider();
+    wizRenderStep();
+  }
+}
+
+function wizRenderStep() {
+  for (let i = 1; i <= 3; i++) {
+    document.getElementById(`wizPane${i}`).classList.toggle("active", i === wizStep);
+    const pill = document.getElementById(`wizPill${i}`);
+    pill.classList.remove("active", "done");
+    if (i < wizStep) pill.classList.add("done");
+    else if (i === wizStep) pill.classList.add("active");
+  }
+  document.getElementById("wizPrevBtn").style.visibility = wizStep > 1 ? "visible" : "hidden";
+  document.getElementById("wizNextBtn").style.display = wizStep < 3 ? "inline-flex" : "none";
+  document.getElementById("wizFinishBtn").style.display = wizStep === 3 ? "inline-flex" : "none";
+}
+
+function wizMove(delta) {
+  if (delta > 0 && wizStep === 1 && !document.getElementById("wizRoot").value.trim()) {
+    toast("请先选择 Obsidian 仓库目录", "err");
+    return;
+  }
+  if (delta > 0 && wizStep === 2) {
+    if (!document.getElementById("wizAnkiProfile").value.trim() || !document.getElementById("wizAnkiModel").value) {
+      toast("请先点击「检测 AnkiConnect」完成 Anki 用户与笔记类型识别", "err");
+      return;
+    }
+  }
+  wizStep = Math.max(1, Math.min(3, wizStep + delta));
+  wizRenderStep();
+  if (wizStep === 2 && !document.getElementById("wizAnkiProfile").value) {
+    wizDetectAnki();
+  }
+}
+
+async function wizPickVault() {
+  try {
+    const r = await api().pick_vault_dir();
+    if (!r.ok || r.cancelled) return;
+    document.getElementById("wizRoot").value = r.path;
+    document.getElementById("wizVaultStatus").innerHTML = r.is_obsidian
+      ? `<span style="color:var(--ok);font-weight:700;">✔ 已识别 Obsidian 仓库「${esc(r.vault_name)}」</span><br>将自动创建 AI收件夹 与 AI学习笔记，绝不改动原有文件。`
+      : `<span style="color:var(--warn);font-weight:700;">⚠ 未检测到 .obsidian 标志</span><br>仍可作为目标目录使用：${esc(r.path)}`;
+  } catch (e) {
+    toast("选择目录失败：" + (e.message || e), "err");
+  }
+}
+
+async function wizDetectAnki() {
+  const btn = document.getElementById("wizDetectAnkiBtn");
+  const st = document.getElementById("wizAnkiStatus");
+  btn.disabled = true;
+  st.textContent = "正在检测本机 AnkiConnect（127.0.0.1:8765）…";
+  try {
+    const r = await api().detect_anki_setup();
+    if (!r.connected) {
+      st.innerHTML = `<span style="color:var(--err);font-weight:700;">✘ 未检测到 AnkiConnect</span><br>请先打开桌面 Anki 并安装插件 AnkiConnect（2055492159），再点一次「检测 AnkiConnect」。`;
+      return;
+    }
+    wizAnkiModels = r.models || [];
+    document.getElementById("wizAnkiProfile").value = r.profile || "";
+    const sel = document.getElementById("wizAnkiModel");
+    sel.innerHTML = wizAnkiModels.map(m => `<option value="${esc(m.name)}">${esc(m.name)} (${esc(m.fields.join(" / "))})</option>`).join("");
+    if (r.recommended_model) sel.value = r.recommended_model;
+    st.innerHTML = `<span style="color:var(--ok);font-weight:700;">✔ 已连接 Anki 用户「${esc(r.profile)}」</span>，检测到 ${wizAnkiModels.length} 个双字段问答笔记类型。`;
+  } catch (e) {
+    st.textContent = "检测失败：" + (e.message || e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function wizLaunchAnki() {
+  try {
+    const r = await api().launch_anki();
+    toast(r.ok ? "正在启动桌面 Anki，请等待几秒后点「检测 AnkiConnect」" : (r.error || "启动失败"), r.ok ? "ok" : "err");
+  } catch (e) {
+    toast("启动失败：" + (e.message || e), "err");
+  }
+}
+
+function wizSyncProvider() {
+  const p = document.getElementById("wizProvider").value || "agy";
+  document.getElementById("wizAgyField").style.display = p === "agy" ? "flex" : "none";
+  document.getElementById("wizCustomBox").style.display = p === "agy" ? "none" : "block";
+  document.getElementById("wizApiBaseField").style.display = p === "openai" ? "flex" : "none";
+  document.getElementById("wizApiKeyField").style.display = p === "openai" ? "flex" : "none";
+  document.getElementById("wizOllamaField").style.display = p === "ollama" ? "flex" : "none";
+}
+
+async function wizTestProvider() {
+  const btn = document.getElementById("wizTestProvBtn");
+  const st = document.getElementById("wizProvStatus");
+  btn.disabled = true;
+  st.style.display = "block";
+  st.textContent = "正在验证 AI 后端连通性…";
+  try {
+    const p = document.getElementById("wizProvider").value || "agy";
+    const m = p === "agy" ? document.getElementById("wizAgyModel").value : document.getElementById("wizCustomModel").value;
+    const r = await api().test_provider({
+      ai_provider: p,
+      ai_model: m,
+      api_base: document.getElementById("wizApiBase").value,
+      api_key: document.getElementById("wizApiKey").value,
+      ollama_url: document.getElementById("wizOllamaUrl").value,
+    });
+    st.innerHTML = r.ok
+      ? `<span style="color:var(--ok);font-weight:700;">✔ ${esc(r.message)}</span>`
+      : `<span style="color:var(--err);font-weight:700;">✘ ${esc(r.error)}</span>`;
+  } catch (e) {
+    st.innerHTML = `<span style="color:var(--err);">✘ ${esc(e.message || e)}</span>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function wizFinish() {
+  const btn = document.getElementById("wizFinishBtn");
+  btn.disabled = true;
+  btn.textContent = "正在保存并启动工作台…";
+  try {
+    const modelName = document.getElementById("wizAnkiModel").value;
+    const found = wizAnkiModels.find(x => x.name === modelName);
+    const p = document.getElementById("wizProvider").value || "agy";
+    const aiModel = p === "agy" ? document.getElementById("wizAgyModel").value : document.getElementById("wizCustomModel").value;
+    const presetIdx = parseInt(document.getElementById("wizPreset").value || "0", 10);
+    const preset = (STATE?.presets || [])[presetIdx] || {};
+    const r = await api().complete_onboarding({
+      root: document.getElementById("wizRoot").value,
+      profile: document.getElementById("wizAnkiProfile").value,
+      model: modelName,
+      fields: found ? found.fields : ["Front", "Back"],
+      cloud: document.getElementById("wizCloud").checked,
+      ai_provider: p,
+      ai_model: aiModel,
+      api_base: document.getElementById("wizApiBase").value,
+      api_key: document.getElementById("wizApiKey").value,
+      ollama_url: document.getElementById("wizOllamaUrl").value,
+      persona: preset.persona || "",
+      card_lang: preset.card_lang || "en_exam",
+      card_type: preset.card_type || "basic",
+    });
+    if (!r.ok) {
+      toast(r.error || "保存失败", "err");
+      btn.disabled = false;
+      btn.textContent = "完成配置并进入工作台";
+      return;
+    }
+    document.getElementById("onboardingOverlay").classList.remove("show");
+    toast("初始化配置完成！现在可以直接拖入课件或粘贴链接开始学习。", "ok");
+    settingsLoaded = false;
+    await refreshState();
+  } catch (e) {
+    toast("初始化失败：" + (e.message || e), "err");
+    btn.disabled = false;
+    btn.textContent = "完成配置并进入工作台";
+  }
 }
 
 function scheduleNextPoll(fast) {

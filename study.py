@@ -1,6 +1,7 @@
 """StudyInbox. Files are never moved, user notes and existing Anki cards never rewritten."""
 import base64, datetime, gc, hashlib, html, io, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from urllib.parse import quote as _url_quote
 from urllib.request import Request, build_opener, ProxyHandler
 import enrich, courses, drills, providers, web_ingest, notify
 
@@ -49,7 +50,7 @@ def _sleep_or_wake(seconds,last_wake):
         time.sleep(min(0.25,max(0.05,end-time.monotonic())))
     return last_wake
 
-HOME = Path(__file__).resolve().parent
+HOME = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 CONFIG = HOME / "settings.json"
 DB = HOME / "local-state"
 WIDTH = 8
@@ -190,6 +191,31 @@ def account():
     cfg=get(CONFIG) if CONFIG.exists() else {}
     providers.check_account(cfg,agy_resolver=agy,run_fn=subprocess.run)
 class Pause(Exception):pass
+class SkipTask(Exception):pass
+_ACTIVE_CANCEL=None
+
+def request_skip(task_id="*"):
+    try:
+        DB.mkdir(parents=True,exist_ok=True)
+        put(DB/"skip.json",{"task_id":str(task_id or "*"),"ts":time.time()})
+        wake_watcher()
+    except OSError:pass
+
+def is_skip_requested(task_id):
+    p=DB/"skip.json"
+    if not p.is_file():return False
+    try:
+        info=get(p)
+        if time.time()-float(info.get("ts",0))>300:
+            p.unlink(missing_ok=True);return False
+        tid=info.get("task_id","")
+        return tid=="*" or tid==str(task_id)
+    except Exception:return False
+
+def clear_skip():
+    try:(DB/"skip.json").unlink(missing_ok=True)
+    except OSError:pass
+
 def charge():
     maximum=get(CONFIG).get("daily",12)
     if not maximum:return
@@ -198,9 +224,14 @@ def charge():
     if num>=maximum:raise Pause("达到自设每日请求数。次日自动继续，已生成的卡片仍会入库。")
     put(log,num+1)
 def ask(work,images,text,schema=None):
+    cancel_check=_ACTIVE_CANCEL
+    if cancel_check and cancel_check():raise SkipTask("用户取消当前任务")
     charge()
     cfg=get(CONFIG) if CONFIG.exists() else {}
-    return providers.ask_ai(cfg,DB,work,images,text,schema or SCHEMA,put,agy_resolver=agy,run_fn=subprocess.run)
+    try:
+        return providers.ask_ai(cfg,DB,work,images,text,schema or SCHEMA,put,agy_resolver=agy,run_fn=subprocess.run,cancel_check=cancel_check)
+    except InterruptedError as e:
+        raise SkipTask("用户取消当前任务") from e
 def normalize(s):
     return re.sub(r"\s+","",s.casefold())
 def clean(data,pages):
@@ -220,8 +251,11 @@ def clean(data,pages):
         seen.add(key); keep.append(card)
     if len(keep)>12: raise ValueError("单批超过 12 张，需要重试")
     data["cards"]=keep;data["held"]=sorted(set(held));return data
-def generate(doc,first,last,prior,state,on_stage=None,cfg=None):
+def generate(doc,first,last,prior,state,on_stage=None,cfg=None,cancel_check=None):
+    if cancel_check and cancel_check():raise SkipTask("用户取消当前任务")
     account()
+    c=cfg or (get(CONFIG) if CONFIG.exists() else {})
+    strict_audit=bool(c.get("strict_audit",True))
     with tempfile.TemporaryDirectory(prefix="study_",ignore_cleanup_errors=True) as td:
         d=Path(td);imgs=[];pages={}
         text_only=(isinstance(doc,courses.Course) and not doc.media) or getattr(doc,"text_only",False)
@@ -229,13 +263,14 @@ def generate(doc,first,last,prior,state,on_stage=None,cfg=None):
             doc.preload_frames([i-1 for i in range(first,last+1)])
         m_pdf=_pdf() if not text_only else None
         for i in range(first,last+1):
+            if cancel_check and cancel_check():raise SkipTask("用户取消当前任务")
             pg=doc[i-1]
             if not text_only:
-                img=d/f"p{i}.png"; scale=1550/max(pg.rect.width,pg.rect.height)
-                pg.get_pixmap(matrix=m_pdf.Matrix(scale,scale),alpha=False).save(str(img))
+                img=d/f"p{i}.jpg"; scale=1550/max(pg.rect.width,pg.rect.height)
+                pg.get_pixmap(matrix=m_pdf.Matrix(scale,scale),alpha=False).save(str(img),jpg_quality=85)
                 imgs.append(img)
             pages[i]=pg.get_text()[:4500]
-        context=build_guide(cfg)+"\n图片顺序和文件页号相同，页号依次为 "+str(list(pages))+"\n可检索的文本如下。evidence 优先逐字取自这些文本。\n"+json.dumps(pages,ensure_ascii=False)
+        context=build_guide(c)+"\n图片顺序和文件页号相同，页号依次为 "+str(list(pages))+"\n可检索的文本如下。evidence 优先逐字取自这些文本。\n"+json.dumps(pages,ensure_ascii=False)
         if isinstance(doc,courses.Course):
             times={i:doc.label(i) for i in pages}
             context+="\n这是一段课程的字幕或自动转写，可能识别有误，图像可能仅为示意。page 字段保留片段号。笔记和导图按以下时间段标注，不要写文件页。优先核对公式与术语，来源不清时舍弃相关卡片。"+json.dumps(times)
@@ -249,6 +284,9 @@ def generate(doc,first,last,prior,state,on_stage=None,cfg=None):
             put(checkpoint,ask(d,imgs,context))
             if on_stage:on_stage("generate_done",time.time()-t0)
         draft=get(checkpoint)
+        if not strict_audit:
+            return clean(draft,pages)
+        if cancel_check and cancel_check():raise SkipTask("用户取消当前任务")
         if on_stage:on_stage("audit",0.0)
         t1=time.time()
         audit=context+"\n现在对以下草稿逐项看原图复核，尤其正负号、上下标、分母、单位、假设及题意。删掉无原文支持和重复项，修正错误，保留可核实的原文短摘录，返回审校后的完整结果。\n"+json.dumps(draft,ensure_ascii=False)
@@ -302,11 +340,11 @@ def category_for(key,url=""):
 def note_dest(c,deck):
     parts=[p for p in deck.split("::")[1:] if p]
     return Path(c["root"])/"AI学习笔记"/Path(*parts)
-def one_batch(c,src,key,state,doc,a,b,previous,on_stage=None):
+def one_batch(c,src,key,state,doc,a,b,previous,on_stage=None,cancel_check=None):
     file=state/f"{a:06d}.json"
     if not file.exists():
-        say(f"{src.name} · {a}–{b} / {len(doc)} · 生成和复核")
-        data=generate(doc,a,b,previous,state,on_stage=on_stage,cfg=c)
+        say(f"{src.name} · {a}–{b} / {len(doc)} · 生成" + ("和复核" if c.get("strict_audit",True) else "（极速单轮）"))
+        data=generate(doc,a,b,previous,state,on_stage=on_stage,cfg=c,cancel_check=cancel_check)
         first_batch=state/"000001.json"
         doc_url=getattr(doc,"url","")
         cat=category_for(key,doc_url)
@@ -385,6 +423,15 @@ def _cloze_model():
                 if len(flds)>=2:return nm,flds[:2]
     except Exception:pass
     return None,None
+def obsidian_note_link(c,file,d):
+    try:
+        root=Path(c["root"]).resolve()
+        note_path=Path(d["note"]).resolve() if d.get("note") else (root/"AI学习笔记"/"错题强化"/(file.parent.name+".md") if d.get("practice") else None)
+        if note_path and note_path.is_file():
+            rel=str(note_path.relative_to(root)).replace("\\","/")
+            return f"obsidian://open?vault={_url_quote(root.name)}&file={_url_quote(rel)}"
+    except Exception:pass
+    return ""
 def send(c,file):
     d=get(file)
     if not d.get("queued") or d["sync"]:return
@@ -393,6 +440,7 @@ def send(c,file):
     if api("modelFieldNames",modelName=c["model"])!=c["fields"]:raise RuntimeError("笔记类型字段发生变化，暂不写入。")
     cloze_nm,cloze_flds=(_cloze_model() if c.get("card_type")=="cloze" else (None,None))
     api("createDeck",deck=d["deck"])
+    obs_uri=obsidian_note_link(c,file,d)
     todo_cards=[cd for j,cd in enumerate(d["cards"]) if j not in d["done"]]
     if todo_cards:
         enrich.prefetch_audio_batch(c,todo_cards,DB)
@@ -406,7 +454,8 @@ def send(c,file):
             ref=html.escape(location(d,i))
             link=d.get("links",{}).get(str(i)) or d.get("source","")
             if link:ref='<a href="'+html.escape(link,quote=True)+'">'+ref+'</a>'
-            back=ashtml(cd["answer"])+aa+"<hr>"+ashtml(cd["reason"])+f'<br><small>{html.escape(d["filename"])} · {ref}</small>' 
+            obs_html=f' · <a href="{html.escape(obs_uri,quote=True)}">Obsidian 讲义</a>' if obs_uri else ""
+            back=ashtml(cd["answer"])+aa+"<hr>"+ashtml(cd["reason"])+f'<br><small>{html.escape(d["filename"])} · {ref}{obs_html}</small>' 
             if cd["diagram"]:
                 pic=file.parent/f"p{i}.png"
                 filename="study_"+digest(pic)[:32]+".png"
@@ -473,16 +522,21 @@ def process(c,src,key,url="",url_kind=""):
             total=len(doc)
             batch_total=(total+WIDTH-1)//WIDTH
             fast_text=(isinstance(doc,courses.Course) and not doc.media) or getattr(doc,"text_only",False)
-            timing={"gen":38.0 if fast_text else 55.0,"audit":32.0 if fast_text else 48.0}
+            strict_audit=bool(c.get("strict_audit",True))
+            timing={"gen":38.0 if fast_text else 55.0,"audit":(32.0 if fast_text else 48.0) if strict_audit else 0.0}
             base_pct=28 if course else (14 if (is_arxiv or is_web) else 10)
             span=92-base_pct
             previous=""
             last_title=src.name
+            cancel_fn=lambda:is_skip_requested(key)
+            global _ACTIVE_CANCEL
+            _ACTIVE_CANCEL=cancel_fn
             for a in range(1,total+1,WIDTH):
+                if cancel_fn():raise SkipTask("用户取消当前任务")
                 b=min(a+WIDTH-1,total)
                 b_idx=(a-1)//WIDTH+1
                 b_start=base_pct+span*(b_idx-1)/batch_total
-                b_mid=base_pct+span*(b_idx-0.5)/batch_total
+                b_mid=base_pct+span*(b_idx-(0.5 if strict_audit else 0.05))/batch_total
                 b_end=base_pct+span*b_idx/batch_total
                 rem_batches=batch_total-b_idx
                 def on_stage(st,dt,a=a,b=b,b_idx=b_idx,b_start=b_start,b_mid=b_mid,b_end=b_end,rem_batches=rem_batches):
@@ -495,7 +549,7 @@ def process(c,src,key,url="",url_kind=""):
                                         stage_est_sec=round(timing["gen"]),remaining_est_sec=round(rem))
                     elif st=="generate_done" and dt>2:
                         timing["gen"]=max(12.0,dt)
-                        timing["audit"]=max(12.0,dt*0.85)
+                        if strict_audit:timing["audit"]=max(12.0,dt*0.85)
                     elif st=="audit":
                         rem=timing["audit"]+rem_batches*(timing["gen"]+timing["audit"])+8
                         report_progress(True,task_id=key,name=src.name,source=url,kind=kind,stage="audit",
@@ -505,7 +559,7 @@ def process(c,src,key,url="",url_kind=""):
                                         stage_est_sec=round(timing["audit"]),remaining_est_sec=round(rem))
                     elif st=="audit_done" and dt>2:
                         timing["audit"]=max(12.0,dt)
-                info=one_batch(c,src,key,state,doc,a,b,previous,on_stage=on_stage)
+                info=one_batch(c,src,key,state,doc,a,b,previous,on_stage=on_stage,cancel_check=cancel_fn)
                 previous=info['lesson']
                 last_title=info.get('title') or src.name
                 if connected and not (state/f"{a:06d}.ok").exists():
@@ -525,11 +579,18 @@ def process(c,src,key,url="",url_kind=""):
             say(f"{src.name} · {total} "+unit_name+"已完成笔记处理。")
             if c.get("toast",True) and DB.resolve()==(HOME/"local-state").resolve():
                 notify.send_toast("StudyInbox 处理完成",f"「{last_title}」已完成笔记、思维导图与 Anki 入库！")
+    except SkipTask:
+        clear_skip()
+        report_progress(False,task_id=key,name=src.name,source=url,kind=kind,stage="skipped",
+                        stage_label="已跳过当前任务",completed_at=time.time())
+        say(f"已按用户要求跳过当前任务：{src.name}")
+        raise
     except Exception as e:
         report_progress(False,task_id=key,name=src.name,source=url,kind=kind,stage="error",
                         stage_label="处理中断，等待自动重试",error=str(e)[:140])
         raise
     finally:
+        _ACTIVE_CANCEL=None
         _release_pdf_cache()
         notify.trim_process_memory()
 def dashboard(c):
@@ -617,6 +678,8 @@ def run(c):
                                 ident=stamp(lkind+":"+url)
                                 slug=safe_label(url.split("/")[-1] or lkind,32)
                                 process(c,Path(f"{lkind}_{slug}.web"),ident,url,url_kind=lkind)
+                        except SkipTask:
+                            later[url]=time.time()+86400
                         except Pause:raise
                         except Exception as e:
                             say(url+" · "+str(e)[:180])
@@ -624,6 +687,8 @@ def run(c):
                             if "额度" in str(e):raise
                 elif ext in courses.SUBS and any(src.with_suffix(s).is_file() for s in courses.MEDIA):continue
                 else:process(c,src,cache[k])
+            except SkipTask:
+                later[k]=time.time()+86400
             except Pause as e:
                 say(str(e))
                 later["pause"]=datetime.datetime.combine(datetime.date.today()+datetime.timedelta(days=1),datetime.time.min).timestamp()
@@ -636,19 +701,22 @@ def run(c):
                     later["pause"]=time.time()+1800;break
         notify.trim_process_memory()
         last_wake=_sleep_or_wake(30,last_wake)
+def run_worker():
+    if not CONFIG.is_file():raise RuntimeError("请先完成配置（settings.json）。")
+    if get(CONFIG).get("version",1)!=2:raise RuntimeError("升级请先确认配置。")
+    DB.mkdir(exist_ok=True)
+    lock=(DB/"watch.lock").open("a+b")
+    if os.name=="nt":
+        import msvcrt
+        lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+    run(get(CONFIG))
+
 if __name__=="__main__":
     try:
         if "--setup" in sys.argv:
             account();setup()
         else:
-            if not CONFIG.is_file():raise RuntimeError("请先运行 Setup.cmd。")
-            if get(CONFIG).get("version",1)!=2:raise RuntimeError("升级请先运行 Setup.cmd 确认新增功能。")
-            DB.mkdir(exist_ok=True)
-            lock=(DB/"watch.lock").open("a+b")
-            if os.name=="nt":
-                import msvcrt
-                lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-            run(get(CONFIG))
+            run_worker()
     except KeyboardInterrupt:pass
     except Exception as e:
         say("未能启动，请检查是否已运行、登录和本地依赖。"+str(e)[:260])

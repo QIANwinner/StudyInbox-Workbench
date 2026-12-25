@@ -12,6 +12,106 @@
 </div>
 <div class="toast-wrap" id="toastWrap"></div>
 
+<!-- Built-in 3-Step First-Run Onboarding Wizard -->
+<div class="wizard-overlay" id="onboardingOverlay">
+  <div class="wizard-card">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div class="logo-badge">SI</div>
+      <div>
+        <h2 style="margin:0;font-size:18px;">欢迎使用 StudyInbox 工作台</h2>
+        <p style="margin:2px 0 0;font-size:12.5px;color:var(--muted);">只需 3 步完成首次连接，不改动你任何原有笔记和 Anki 牌组</p>
+      </div>
+    </div>
+
+    <div class="wizard-steps">
+      <div class="wizard-step-pill active" id="wizPill1">① 选择 Obsidian 仓库</div>
+      <div class="wizard-step-pill" id="wizPill2">② 连接 Anki 桌面端</div>
+      <div class="wizard-step-pill" id="wizPill3">③ 选择 AI 引擎与画像</div>
+    </div>
+
+    <!-- Step 1 -->
+    <div class="wizard-pane active" id="wizPane1">
+      <div class="field">
+        <label>Obsidian 仓库根目录</label>
+        <div style="display:flex;gap:8px;">
+          <input class="input" id="wizRoot" type="text" style="flex:1;" placeholder="点击右侧按钮选择你的 Obsidian 仓库根目录" readonly>
+          <button class="btn btn-primary" type="button" onclick="wizPickVault()">选择文件夹</button>
+        </div>
+        <small>将在仓库内新建「AI收件夹」与「AI学习笔记」两个目录，绝不移动或修改原有笔记。</small>
+      </div>
+      <div class="wizard-status" id="wizVaultStatus">尚未选择目录。</div>
+    </div>
+
+    <!-- Step 2 -->
+    <div class="wizard-pane" id="wizPane2">
+      <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" type="button" id="wizDetectAnkiBtn" onclick="wizDetectAnki()">🔍 检测 AnkiConnect</button>
+        <button class="btn" type="button" onclick="wizLaunchAnki()">启动桌面 Anki</button>
+      </div>
+      <div class="wizard-status" id="wizAnkiStatus">请确保桌面 Anki 已打开并安装官方插件 AnkiConnect（代码：2055492159），然后点击「检测 AnkiConnect」。</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="field">
+          <label>检测到的 Anki 用户</label>
+          <input class="input" id="wizAnkiProfile" type="text" readonly placeholder="待检测">
+        </div>
+        <div class="field">
+          <label>双字段问答笔记类型</label>
+          <select id="wizAnkiModel"></select>
+        </div>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+        <input type="checkbox" class="row-check" id="wizCloud" checked>入库后自动同步 AnkiWeb（推荐电脑与手机已完成首次同步时开启）
+      </label>
+    </div>
+
+    <!-- Step 3 -->
+    <div class="wizard-pane" id="wizPane3">
+      <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;">
+        <div class="field" style="margin-bottom:10px;">
+          <label>AI 后端引擎</label>
+          <select id="wizProvider" onchange="wizSyncProvider()"></select>
+        </div>
+        <button class="btn" type="button" id="wizTestProvBtn" style="margin-bottom:10px;" onclick="wizTestProvider()">测试连接</button>
+      </div>
+      <div class="field" id="wizAgyField">
+        <label>Antigravity Gemini 模型</label>
+        <select id="wizAgyModel"></select>
+      </div>
+      <div class="sub-box" id="wizCustomBox" style="display:none;">
+        <div class="field" id="wizApiBaseField">
+          <label>API Base URL</label>
+          <input class="input" id="wizApiBase" type="text" value="https://api.openai.com/v1" placeholder="https://api.deepseek.com/v1">
+        </div>
+        <div class="field" id="wizApiKeyField">
+          <label>API Key</label>
+          <input class="input" id="wizApiKey" type="password" placeholder="sk-...">
+        </div>
+        <div class="field" id="wizOllamaField" style="display:none;">
+          <label>Ollama 地址</label>
+          <input class="input" id="wizOllamaUrl" type="text" value="http://127.0.0.1:11434">
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>模型名称</label>
+          <input class="input" id="wizCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+        </div>
+      </div>
+      <div class="field" style="margin-top:8px;">
+        <label>学习预设（后续可随时在设置页微调）</label>
+        <select id="wizPreset"></select>
+      </div>
+      <div class="wizard-status" id="wizProvStatus" style="display:none;"></div>
+    </div>
+
+    <div class="wizard-foot">
+      <button class="btn" id="wizPrevBtn" type="button" onclick="wizMove(-1)" style="visibility:hidden;">上一步</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" id="wizNextBtn" type="button" onclick="wizMove(1)">下一步</button>
+        <button class="btn btn-primary" id="wizFinishBtn" type="button" onclick="wizFinish()" style="display:none;">完成配置并进入工作台</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Confirmation Modal -->
 <div class="modal-backdrop" id="confirmModal" onclick="if(event.target===this) closeModal()">
   <div class="modal">
@@ -120,6 +220,7 @@
             <span id="liveProgElapsed">已耗时 00:00</span>
             <span class="live-prog-eta" id="liveProgEta">预计剩余约 --</span>
             <span id="liveProgPct" style="min-width:36px;text-align:right;color:var(--text);">0%</span>
+            <button class="btn btn-sm btn-danger" id="skipTaskBtn" type="button" onclick="skipCurrentTask()" style="padding:3px 9px;font-size:11.5px;">跳过本任务</button>
           </div>
         </div>
         <div class="prog-track"><div class="prog-fill" id="liveProgFill"></div></div>
@@ -227,6 +328,7 @@
               <p>支持预览/单删卡片、直达 Obsidian 讲义与导图、以及多选批量同步删除</p>
             </div>
             <div class="head-tools">
+              <button class="btn btn-sm btn-primary" id="examPackProgressBtn" onclick="generateExamPack('progress')" title="根据勾选的课程（不勾选则取最近 5 门）一键生成考前 1 页纸速查表 + 10 道模拟自测题">📝 考前速查/模拟卷</button>
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllProgress" onchange="toggleSelectAll('progress', this.checked)">全选</label>
               <button class="btn btn-sm btn-danger" id="batchDelProgressBtn" style="display:none;" onclick="promptBatchDeleteItems()">批量同步删除 (0)</button>
               <button class="btn btn-sm" onclick="refreshState(true)">刷新状态</button>
@@ -277,6 +379,7 @@
             </div>
             <div class="head-tools">
               <button class="btn btn-sm btn-primary" id="scanDrillsBtn" onclick="scanDrillsNow()">🔍 立即扫描错题</button>
+              <button class="btn btn-sm" id="examPackDrillsBtn" onclick="generateExamPack('drills')" title="根据近 30 天高频错题与已有课程一键生成考前速查表与模拟卷">📝 薄弱点速查/模拟卷</button>
               <label class="check-all-label"><input type="checkbox" class="row-check" id="checkAllDrills" onchange="toggleSelectAll('drills', this.checked)">全选</label>
               <button class="btn btn-sm btn-danger" id="batchDelDrillsBtn" style="display:none;" onclick="promptBatchDeleteDrills()">批量删除 (0)</button>
               <button class="btn btn-sm" onclick="openFolder('notes')">打开讲义目录</button>
@@ -391,6 +494,10 @@
 
           <div class="card">
             <div class="card-head"><div><h2>语音、桌面通知与模块开关</h2><p>按需开启模块，保存后自动生效</p></div></div>
+            <div class="toggle-row">
+              <div><div class="t-title">双轮严谨复核（关闭则单轮极速模式）</div><div class="t-sub">重要考试建议开启以防幻觉；普通博客/速览关闭可提速 1 倍、省一半 AI 额度</div></div>
+              <label class="switch"><input type="checkbox" id="setStrictAudit" checked><span class="slider"></span></label>
+            </div>
             <div class="toggle-row">
               <div><div class="t-title">英文 MP3 发音</div><div class="t-sub">给 Anki 卡片正反面自动合成英文朗读音频</div></div>
               <label class="switch"><input type="checkbox" id="setSpeech" onchange="syncTtsControls()"><span class="slider"></span></label>

@@ -1,0 +1,75 @@
+name: Build Windows Portable Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing Release tag to attach portable zip (optional)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install core dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-core.txt pyinstaller
+
+      - name: Build Python-free Windows Portable bundle
+        run: |
+          python -X utf8 build_portable.py
+
+      - name: Smoke-test portable executable files
+        shell: pwsh
+        run: |
+          $exe = "dist\StudyInbox-Workbench\StudyInbox-Workbench.exe"
+          if (-not (Test-Path $exe)) { throw "Executable not found: $exe" }
+          $sz = [math]::Round(((Get-ChildItem "dist\StudyInbox-Workbench" -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+          Write-Host "Portable folder total size: $sz MB"
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } elseif ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "dev" }
+          $zipName = "StudyInbox-Workbench-Portable-$tag-Windows.zip"
+          Compress-Archive -Path "dist\StudyInbox-Workbench" -DestinationPath $zipName -Force
+          $zipMB = [math]::Round((Get-Item $zipName).Length / 1MB, 1)
+          Write-Host "Created $zipName ($zipMB MB)"
+          "ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "REL_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}
+
+      - name: Attach Portable ZIP to GitHub Release
+        if: env.REL_TAG != 'dev'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          # Wait briefly in case release creation runs right after tag push
+          for ($i = 0; $i -lt 12; $i++) {
+            gh release view "$env:REL_TAG" --repo "${{ github.repository }}" *> $null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 5
+          }
+          gh release upload "$env:REL_TAG" "$env:ZIP_NAME" --repo "${{ github.repository }}" --clobber

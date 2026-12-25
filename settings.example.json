@@ -8,6 +8,7 @@
  ],
  "cloud": true,
  "daily": 12,
+ "strict_audit": true,
  "speech": true,
  "tts_engine": "edge",
  "tts_voice": "en-US-JennyNeural",

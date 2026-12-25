@@ -36,9 +36,9 @@ with tempfile.TemporaryDirectory() as tmp:
         raise ValueError(action)
     def reply(args,**kwargs):
         if "usage" in args:return subprocess.CompletedProcess(args,0,b"Gemini Models\tWeekly Limit Remaining\t99%\n",b"")
-        d=kwargs["cwd"];img=sorted(d.glob("p*.png"));assert img
+        d=kwargs["cwd"];img=sorted(list(d.glob("p*.jpg"))+list(d.glob("p*.png")));assert img
         assert (d/"prompt.txt").is_file() and (d/"format.json").is_file()
-        n=1 if (d/"p1.png").exists() else 9
+        n=1 if ((d/"p1.jpg").exists() or (d/"p1.png").exists()) else 9
         calls.append(n)
         card=dict(question=f"Exam {n}?",answer="$V=IR$",reason="电压",evidence="voltage equals current",page=n,diagram=True)
         data=dict(title="电路",lesson="本页要点",unclear=[n+1],cards=[card,card,dict(card,page=n+1,question="unknown"),dict(card,question="oops",evidence="extraneous")])

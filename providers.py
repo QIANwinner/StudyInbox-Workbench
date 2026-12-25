@@ -10,6 +10,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
+_REAL_SUBPROCESS_RUN = subprocess.run
+
 PROVIDERS = [
     ("agy", "Antigravity CLI (agy · Gemini)"),
     ("openai", "OpenAI 兼容 API（DeepSeek / Gemini API / 智谱 / 硅基流动等）"),
@@ -62,7 +64,7 @@ def _try_extract_agy_json(payload, schema_obj: dict, strict_req: bool = False) -
     return _extract_json_dict(payload.get("response") or "", schema_obj if strict_req else None)
 
 
-def check_account(cfg: dict, agy_resolver=None, run_fn=None) -> str:
+def check_account(cfg: dict, agy_resolver=None, run_fn=None, verify_remote: bool = False) -> str:
     """Verify the active AI provider is configured and reachable."""
     provider = (cfg.get("ai_provider") or "agy").lower()
     if provider == "agy":
@@ -80,7 +82,38 @@ def check_account(cfg: dict, agy_resolver=None, run_fn=None) -> str:
         model = (cfg.get("ai_model") or "").strip()
         if not base or not key or not model:
             raise RuntimeError("请先在「设置」中填好 OpenAI 兼容 API 的 Base URL、API Key 与模型名称。")
-        return f"OpenAI 兼容接口已配置（{model}）"
+        if not verify_remote:
+            return f"OpenAI 兼容接口已配置（{model}）"
+        headers = {"Authorization": f"Bearer {key}", "User-Agent": "StudyInbox-Workbench/1.0"}
+        models_url = base[:-len("/chat/completions")] + "/models" if base.endswith("/chat/completions") else (base + "/models")
+        try:
+            req = Request(models_url, headers=headers)
+            with urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            ids = [str(m.get("id", "")) for m in data.get("data", []) if isinstance(m, dict)]
+            if ids:
+                hit = "已匹配目标模型" if model in ids else f"未在列表见 {model}（可尝试调用）"
+                return f"连接成功！接口与 API Key 有效（共 {len(ids)} 个模型，{hit}）"
+            return f"连接成功！接口响应正常（{model}）"
+        except HTTPError as e:
+            err_body = e.read().decode("utf-8", "replace")[:200]
+            if e.code in (401, 403):
+                raise RuntimeError(f"API Key 无效或无访问权限（HTTP {e.code}）：{err_body}") from e
+            # Some relays disable /models (404/405); fall back to 1-token chat completion probe
+            if e.code in (404, 405):
+                endpoint = base if base.endswith("/chat/completions") else (base + "/chat/completions")
+                probe = json.dumps({"model": model, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}).encode("utf-8")
+                try:
+                    req2 = Request(endpoint, probe, {**headers, "Content-Type": "application/json"})
+                    with urlopen(req2, timeout=15) as resp2:
+                        json.loads(resp2.read().decode("utf-8", "replace"))
+                    return f"连接成功！已通过 1-token 实测验证（{model}）"
+                except HTTPError as e2:
+                    b2 = e2.read().decode("utf-8", "replace")[:200]
+                    raise RuntimeError(f"接口探测失败（HTTP {e2.code}）：{b2}") from e2
+            raise RuntimeError(f"接口返回异常（HTTP {e.code}）：{err_body}") from e
+        except Exception as e:
+            raise RuntimeError(f"无法连接到 {base}：{str(e)[:160]}") from e
 
     if provider == "ollama":
         base = (cfg.get("ollama_url") or "http://127.0.0.1:11434").strip().rstrip("/")
@@ -114,8 +147,10 @@ def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, sch
         content = [{"type": "text", "text": text + schema_hint}]
         for im in images:
             p = work / im.name if not im.is_absolute() else im
+            ext = p.suffix.lower()
+            mime = "image/jpeg" if ext in (".jpg", ".jpeg") else ("image/webp" if ext == ".webp" else "image/png")
             b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+            content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
     else:
         content = text + schema_hint
 
@@ -190,8 +225,10 @@ def _ask_ollama(cfg: dict, work: Path, images: list[Path], text: str, schema_obj
 
 
 def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, schema_obj: dict,
-           put_fn, agy_resolver=None, run_fn=None) -> dict:
+           put_fn, agy_resolver=None, run_fn=None, cancel_check=None) -> dict:
     """Dispatch structured AI prompt to the configured provider and clear stale error log on success."""
+    if cancel_check and cancel_check():
+        raise InterruptedError("SKIP_REQUESTED")
     provider = (cfg.get("ai_provider") or "agy").lower()
     err_log = db_dir / "last_ai_error.log"
 
@@ -247,7 +284,33 @@ def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, s
     last_err = ""
     runner = run_fn or subprocess.run
     for attempt in range(2):
-        r = runner(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1200, cwd=work, stdin=subprocess.DEVNULL)
+        if cancel_check and cancel_check():
+            raise InterruptedError("SKIP_REQUESTED")
+        if cancel_check and runner is _REAL_SUBPROCESS_RUN:
+            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=work, stdin=subprocess.DEVNULL)
+            deadline = time.monotonic() + 1200
+            out_b, err_b = b"", b""
+            while True:
+                if cancel_check():
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=3)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                    raise InterruptedError("SKIP_REQUESTED")
+                try:
+                    out_b, err_b = proc.communicate(timeout=0.4)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() > deadline:
+                        proc.kill()
+                        raise TimeoutError("Antigravity CLI 调用超时")
+            r = subprocess.CompletedProcess(args, proc.returncode, out_b, err_b)
+        else:
+            r = runner(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1200, cwd=work, stdin=subprocess.DEVNULL)
         stdout = r.stdout.decode("utf-8", "replace")
         stderr = r.stderr.decode("utf-8", "replace")
         try:

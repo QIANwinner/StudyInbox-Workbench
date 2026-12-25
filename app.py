@@ -26,8 +26,9 @@ import providers
 import study
 import web_ingest
 
-HOME = Path(__file__).resolve().parent
-UI_FILE = HOME / "ui" / "index.html"
+HOME = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", HOME))
+UI_FILE = BUNDLE_DIR / "ui" / "index.html"
 WATCHER_LOG = study.DB / "watcher.log"
 
 DOC_EXTS = {".pdf", ".pptx", ".docx"}
@@ -160,8 +161,8 @@ def _find_watcher_pids() -> list[int]:
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" "
-                "| Where-Object { $_.CommandLine -like '*study.py*' -and $_.CommandLine -notlike '*--setup*' } "
+                "Get-CimInstance Win32_Process "
+                "| Where-Object { $_.CommandLine -and (($_.Name -like 'python*' -and $_.CommandLine -like '*study.py*' -and $_.CommandLine -notlike '*--setup*') -or ($_.CommandLine -like '*--worker*' -and $_.CommandLine -like '*StudyInbox*')) } "
                 "| Select-Object -ExpandProperty ProcessId",
             ],
             capture_output=True,
@@ -470,6 +471,52 @@ class Api:
         return items, inbox_files, {"total": drill_total, "done": drill_done, "items": drill_list}
 
     def get_state(self) -> dict:
+        if not study.CONFIG.is_file():
+            return {
+                "ok": True,
+                "needs_setup": True,
+                "theme": "dark",
+                "config": {
+                    "ai_provider": "agy",
+                    "ai_model": "gemini-4-neon-medium",
+                    "api_base": "https://api.openai.com/v1",
+                    "api_key": "",
+                    "ollama_url": "http://127.0.0.1:11434",
+                    "daily": 12,
+                    "strict_audit": True,
+                    "speech": True,
+                    "tts_engine": "edge",
+                    "tts_voice": "en-US-JennyNeural",
+                    "speech_english_only": True,
+                    "practice": True,
+                    "video": True,
+                    "cloud": True,
+                    "toast": True,
+                    "minimize_to_tray": False,
+                    "card_lang": "en_exam",
+                    "card_type": "basic",
+                    "persona": STUDY_PRESETS[0]["persona"],
+                },
+                "providers": [{"id": p[0], "label": p[1]} for p in providers.PROVIDERS],
+                "models": [{"id": m[0], "label": m[1]} for m in AGY_MODELS],
+                "presets": STUDY_PRESETS,
+                "categories": ["默认"],
+                "tts_engines": [
+                    {"id": "edge", "label": "Edge 神经语音（自然真人 · 免 Key · 断网自动降级）"},
+                    {"id": "sapi", "label": "Windows 本地离线 SAPI（完全离线）"},
+                ],
+                "tts_voices": [{"id": v[0], "label": v[1]} for v in enrich.EDGE_VOICES],
+                "watcher_running": False,
+                "last_log": "",
+                "live_progress": None,
+                "anki": {"connected": False, "profile": "", "profile_match": False, "study_notes": 0, "drill_notes": 0},
+                "usage": {"used": 0, "limit": 12},
+                "items": [],
+                "inbox_files": [],
+                "drills": {"total": 0, "done": 0, "items": []},
+                "inbox_dir": "",
+                "notes_dir": "",
+            }
         cfg = self._config()
         today_log = study.DB / (str(datetime.date.today()) + ".usage")
         used = study.get(today_log) if today_log.exists() else 0
@@ -498,10 +545,12 @@ class Api:
             except Exception:
                 pass
         safe_cfg = dict(cfg)
+        safe_cfg.setdefault("strict_audit", True)
         if safe_cfg.get("api_key"):
             safe_cfg["has_api_key"] = True
         return {
             "ok": True,
+            "needs_setup": False,
             "config": safe_cfg,
             "theme": cfg.get("theme", "dark"),
             "providers": [{"id": p[0], "label": p[1]} for p in providers.PROVIDERS],
@@ -700,13 +749,121 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def pick_vault_dir(self) -> dict:
+        if not self._window:
+            return {"ok": False, "error": "窗口未就绪"}
+        res = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not res:
+            return {"ok": True, "cancelled": True, "path": ""}
+        chosen = Path(res[0]).resolve()
+        return {
+            "ok": True,
+            "cancelled": False,
+            "path": str(chosen),
+            "is_obsidian": (chosen / ".obsidian").is_dir(),
+            "vault_name": chosen.name,
+        }
+
+    def detect_anki_setup(self) -> dict:
+        anki_exe = _find_anki_exe()
+        try:
+            with socket.create_connection(("127.0.0.1", 8765), timeout=0.2):
+                pass
+            prof = study.api("getActiveProfile")
+            names = study.api("modelNames") or []
+            preferred = ["Basic", "基础", "基本", "基本型", "基础型", "基本卡片", "問答題", "问答题"]
+            models = []
+            recommended = ""
+            # Check preferred names first for speed, then scan up to 25 models
+            ordered = [n for n in preferred if n in names] + [n for n in names if n not in preferred][:25]
+            for nm in ordered:
+                try:
+                    flds = study.api("modelFieldNames", modelName=nm)
+                    if isinstance(flds, list) and len(flds) == 2:
+                        models.append({"name": nm, "fields": flds})
+                        if not recommended and nm in preferred:
+                            recommended = nm
+                except Exception:
+                    continue
+            if not recommended and models:
+                recommended = models[0]["name"]
+            return {
+                "ok": True,
+                "connected": True,
+                "profile": prof or "",
+                "models": models,
+                "recommended_model": recommended,
+                "anki_installed": anki_exe is not None,
+            }
+        except Exception as e:
+            return {
+                "ok": True,
+                "connected": False,
+                "profile": "",
+                "models": [],
+                "recommended_model": "",
+                "anki_installed": anki_exe is not None,
+                "error": str(e)[:140],
+            }
+
+    def complete_onboarding(self, payload: dict) -> dict:
+        try:
+            root_str = str(payload.get("root") or "").strip()
+            if not root_str:
+                return {"ok": False, "error": "请先选择你的 Obsidian 仓库根目录。"}
+            root = Path(root_str).resolve()
+            if not root.is_dir():
+                return {"ok": False, "error": "所选 Obsidian 目录不存在，请重新选择。"}
+            profile = str(payload.get("profile") or "").strip()
+            model = str(payload.get("model") or "").strip()
+            fields = payload.get("fields") or []
+            if not profile or not model or len(fields) != 2:
+                return {"ok": False, "error": "请先连接 Anki 并确认用户与双字段问答笔记类型。"}
+            cfg = {
+                "root": str(root),
+                "profile": profile,
+                "model": model,
+                "fields": [str(fields[0]), str(fields[1])],
+                "cloud": bool(payload.get("cloud", True)),
+                "daily": max(0, int(payload.get("daily", 12))),
+                "strict_audit": bool(payload.get("strict_audit", True)),
+                "speech": bool(payload.get("speech", True)),
+                "tts_engine": str(payload.get("tts_engine") or "edge"),
+                "tts_voice": str(payload.get("tts_voice") or "en-US-JennyNeural"),
+                "speech_english_only": bool(payload.get("speech_english_only", True)),
+                "practice": bool(payload.get("practice", True)),
+                "video": bool(payload.get("video", True)),
+                "ai_provider": str(payload.get("ai_provider") or "agy"),
+                "ai_model": str(payload.get("ai_model") or "gemini-4-neon-medium"),
+                "api_base": str(payload.get("api_base") or "https://api.openai.com/v1").strip(),
+                "api_key": str(payload.get("api_key") or "").strip(),
+                "ollama_url": str(payload.get("ollama_url") or "http://127.0.0.1:11434").strip(),
+                "persona": str(payload.get("persona") or STUDY_PRESETS[0]["persona"]).strip(),
+                "card_lang": str(payload.get("card_lang") or "en_exam"),
+                "card_type": str(payload.get("card_type") or "basic"),
+                "toast": True,
+                "minimize_to_tray": False,
+                "active_category": "",
+                "theme": "dark",
+                "version": 2,
+            }
+            for folder in ("AI收件夹", "AI学习笔记"):
+                (root / folder).mkdir(exist_ok=True)
+            study.put(study.CONFIG, cfg)
+            started = False
+            if not _is_watcher_running():
+                started = bool(self.start_watcher().get("ok"))
+            return {"ok": True, "watcher_started": started}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def test_provider(self, patch: dict) -> dict:
         try:
-            cfg = dict(self._config())
+            cfg = dict(self._config()) if study.CONFIG.is_file() else {}
             for k in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url"):
                 if k in patch:
                     cfg[k] = patch[k]
-            msg = providers.check_account(cfg, agy_resolver=study.agy)
+            msg = providers.check_account(cfg, agy_resolver=study.agy, verify_remote=True)
             return {"ok": True, "message": msg}
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -724,7 +881,7 @@ class Api:
         if "theme" in patch and patch["theme"] in ("dark", "light"):
             cfg["theme"] = patch["theme"]
             _set_win_dark_titlebar(self._window, cfg["theme"] == "dark")
-        for b_key in ("speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
+        for b_key in ("strict_audit", "speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
             if b_key in patch:
                 cfg[b_key] = bool(patch[b_key])
         study.put(study.CONFIG, cfg)
@@ -739,8 +896,6 @@ class Api:
         if _is_watcher_running():
             return {"ok": True, "already": True}
         study.DB.mkdir(parents=True, exist_ok=True)
-        pyw = HOME / ".venv" / "Scripts" / "pythonw.exe"
-        py = pyw if pyw.is_file() else Path(sys.executable)
         with WATCHER_LOG.open("a", encoding="utf-8") as log_fp:
             log_fp.write(f"\n--- [{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] StudyInbox 后台启动 ---\n")
         flags = (
@@ -748,8 +903,14 @@ class Api:
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             | getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--worker"]
+        else:
+            pyw = HOME / ".venv" / "Scripts" / "pythonw.exe"
+            py = pyw if pyw.is_file() else Path(sys.executable)
+            cmd = [str(py), "-X", "utf8", "-u", str(HOME / "study.py")]
         subprocess.Popen(
-            [str(py), "-X", "utf8", "-u", str(HOME / "study.py")],
+            cmd,
             cwd=str(HOME),
             env=_runtime_env(),
             stdin=subprocess.DEVNULL,
@@ -763,6 +924,22 @@ class Api:
             if _is_watcher_running():
                 return {"ok": True, "already": False}
         return {"ok": False, "error": "后台进程未能在 4 秒内就绪，请查看运行日志。"}
+
+    def skip_current_task(self) -> dict:
+        prog_file = study.DB / "progress.json"
+        task_id = "*"
+        name = "当前任务"
+        if prog_file.is_file():
+            try:
+                lp = study.get(prog_file)
+                if lp.get("task_id"):
+                    task_id = str(lp["task_id"])
+                if lp.get("name"):
+                    name = str(lp["name"])
+            except Exception:
+                pass
+        study.request_skip(task_id)
+        return {"ok": True, "message": f"已发送跳过指令（{name}），将在当前步骤安全中止并继续处理后续队列。"}
 
     def stop_watcher(self) -> dict:
         pids = _find_watcher_pids()
@@ -933,6 +1110,172 @@ class Api:
         except Exception:
             pass
         return {"ok": True, "deleted_anki": len(nids), "ankiweb_synced": synced, "remaining": len(cards)}
+
+    def update_single_card(self, item_id: str, batch_name: str, card_index: int,
+                           question: str, answer: str, reason: str) -> dict:
+        cfg = self._config()
+        if not item_id or not batch_name or ".." in item_id or ".." in batch_name:
+            return {"ok": False, "error": "参数无效"}
+        bf = study.DB / item_id / batch_name
+        if not bf.is_file() or not self._safe_within(bf, study.DB):
+            return {"ok": False, "error": "找不到对应批次文件"}
+        q_new = str(question or "").strip()
+        a_new = str(answer or "").strip()
+        r_new = str(reason or "").strip()
+        if not q_new or not a_new:
+            return {"ok": False, "error": "问题与答案不能为空"}
+
+        d = study.get(bf)
+        cards = d.get("cards", [])
+        idx = int(card_index)
+        if idx < 0 or idx >= len(cards):
+            return {"ok": False, "error": "卡片索引越界"}
+
+        old_card = dict(cards[idx])
+        old_tag = study.tag_for(bf, old_card)
+        cards[idx]["question"] = q_new
+        cards[idx]["answer"] = a_new
+        cards[idx]["reason"] = r_new
+        new_tag = study.tag_for(bf, cards[idx])
+
+        anki_updated = 0
+        synced = False
+        anki_warn = ""
+        try:
+            study.check(cfg)
+            nids = study.api("findNotes", query=f"tag:{old_tag}")
+            if nids:
+                infos = study.api("notesInfo", notes=nids) or []
+                obs_uri = study.obsidian_note_link(cfg, bf, d)
+                page_no = cards[idx].get("page", 1)
+                ref = study.html.escape(study.location(d, page_no))
+                link = d.get("links", {}).get(str(page_no)) or d.get("source", "")
+                if link:
+                    ref = '<a href="' + study.html.escape(link, quote=True) + '">' + ref + "</a>"
+                obs_html = f' · <a href="{study.html.escape(obs_uri, quote=True)}">Obsidian 讲义</a>' if obs_uri else ""
+
+                for info in infos:
+                    nid = info["noteId"]
+                    fld_map = info.get("fields", {})
+                    fld_names = list(fld_map.keys())
+                    if len(fld_names) < 2:
+                        continue
+                    f0, f1 = fld_names[0], fld_names[1]
+                    old_f0 = fld_map[f0].get("value", "")
+                    old_f1 = fld_map[f1].get("value", "")
+                    # Preserve existing [sound:...] audio & <img src="..."> diagrams
+                    sounds_q = "".join(re.findall(r"\[sound:[^\]]+\]", old_f0))
+                    sounds_a = "".join(re.findall(r"\[sound:[^\]]+\]", old_f1))
+                    imgs_a = "".join(re.findall(r"<br><img\s+src=\"[^\"]+\">", old_f1))
+                    front_html = study.ashtml(q_new) + sounds_q
+                    back_html = (
+                        study.ashtml(a_new) + sounds_a + "<hr>" + study.ashtml(r_new)
+                        + f'<br><small>{study.html.escape(d.get("filename", ""))} · {ref}{obs_html}</small>'
+                        + imgs_a
+                    )
+                    study.api("updateNoteFields", note={"id": nid, "fields": {f0: front_html, f1: back_html}})
+                    anki_updated += 1
+                if new_tag != old_tag:
+                    study.api("removeTags", notes=nids, tags=old_tag)
+                    study.api("addTags", notes=nids, tags=new_tag)
+                if cfg.get("cloud"):
+                    study.api("sync")
+                    synced = True
+        except Exception as e:
+            anki_warn = str(e)[:140]
+
+        d["cards"] = cards
+        study.put(bf, d)
+        return {
+            "ok": True,
+            "anki_updated": anki_updated,
+            "ankiweb_synced": synced,
+            "warning": anki_warn,
+        }
+
+    def generate_exam_pack(self, item_ids: list[str] | None = None, include_weak: bool = True) -> dict:
+        cfg = self._config()
+        notes_root = self._notes_dir(cfg)
+        root_path = Path(cfg["root"]).resolve()
+        vault_name = self._vault_name(cfg)
+
+        chosen_ids = [i for i in (item_ids or []) if i and ".." not in i]
+        if not chosen_ids and study.DB.is_dir():
+            # Default to up to 5 most recently updated items
+            dirs = [
+                d for d in sorted(study.DB.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+                if d.is_dir() and d.name not in ("practice", "voice-cache") and any(d.glob("[0-9]*.json"))
+            ]
+            chosen_ids = [d.name for d in dirs[:5]]
+
+        snippets = []
+        source_titles = []
+        for iid in chosen_ids[:8]:
+            sdir = study.DB / iid
+            if not sdir.is_dir():
+                continue
+            parts = [study.get(f) for f in sorted(sdir.glob("[0-9]*.json"))]
+            if not parts:
+                continue
+            t = parts[0].get("title") or parts[0].get("filename") or iid[:8]
+            source_titles.append(t)
+            lesson_txt = "\n".join((p.get("lesson") or "")[:1200] for p in parts[:3])
+            card_lines = [
+                f"- Q: {cd.get('question','')} | A: {cd.get('answer','')} | Note: {cd.get('reason','')[:120]}"
+                for p in parts for cd in p.get("cards", [])[:8]
+            ]
+            snippets.append(f"### 课程：{t}\n{lesson_txt[:2200]}\n关键卡片：\n" + "\n".join(card_lines[:16]))
+
+        weak_lines = []
+        if include_weak:
+            ws = self.get_weak_stats()
+            if ws.get("connected") and ws.get("top_cards"):
+                for c in ws["top_cards"]:
+                    weak_lines.append(f"- [重来 {c['again_count']} 次 · {c['deck']}] {c['question']}")
+
+        if not snippets and not weak_lines:
+            return {"ok": False, "error": "还没有可用的学习成果或错题数据，请先投喂资料处理后再生成考前速查表。"}
+
+        persona = (cfg.get("persona") or "高校自主学习者").strip()
+        schema = study.record(title=study.S, cheatsheet_md=study.S, quiz_md=study.S)
+        prompt = (
+            f"你是面向「{persona}」的考前冲刺教练。只分析下面提供的已有学习资料与高频遗忘错题，不调用额外工具，返回严格 JSON。\n"
+            "字段要求：\n"
+            "1. title：简洁中文标题（如《信号与系统·考前速查与模拟自测》）。\n"
+            "2. cheatsheet_md：1 页纸考前速查公式与核心概念表（Markdown 格式，包含核心定义对比表、关键公式 `$...$` 与适用条件、高频易错红线清单）。\n"
+            "3. quiz_md：10 道综合考前模拟自测题（覆盖上述重难点与薄弱点，每道题下方用 Obsidian 折叠块 `> [!tip]- 展开参考答案与解析` 隐藏答案，不得直接暴露答案）。\n\n"
+            "=== 已有学习资料 ===\n"
+            + ("\n\n".join(snippets)[:14000] if snippets else "（本轮以高频薄弱错题为主）")
+            + ("\n\n=== 近 30 天高频遗忘薄弱点 ===\n" + "\n".join(weak_lines) if weak_lines else "")
+        )
+
+        try:
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="exam_", ignore_cleanup_errors=True) as td:
+                res = study.ask(Path(td), [], prompt, schema=schema)
+            title = str(res.get("title") or "考前速查与模拟自测").strip()
+            cheat = str(res.get("cheatsheet_md") or "").strip()
+            quiz = str(res.get("quiz_md") or "").strip()
+            if not cheat and not quiz:
+                return {"ok": False, "error": "AI 未能生成有效内容，请稍后重试。"}
+
+            out_dir = notes_root / "考前冲刺"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stamp_str = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+            out_file = out_dir / f"{stamp_str}_{study.safe_label(title, 36)}.md"
+            header = (
+                f"# {study.safe_md(title)}\n\n"
+                f"> 生成时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')} · 涵盖课程：{', '.join(source_titles[:6]) or '近 30 天高频错题'}\n\n"
+                "## 一、考前 1 页纸速查表（Cheat Sheet）\n\n"
+                f"{cheat}\n\n---\n\n"
+                "## 二、考前综合模拟自测卷（10 题）\n\n"
+                f"{quiz}\n"
+            )
+            out_file.write_text(header, encoding="utf-8")
+            md_rel = str(out_file.relative_to(root_path)).replace("\\", "/")
+            return {"ok": True, "title": title, "md_rel": md_rel, "vault": vault_name, "path": str(out_file)}
+        except Exception as e:
+            return {"ok": False, "error": f"生成考前速查表失败：{str(e)[:180]}"}
 
     def check_agy_usage(self, force: bool = False) -> dict:
         cfg = self._config()
@@ -1381,6 +1724,15 @@ def _bind_drag_drop(window, api: Api):
 
 def main():
     os.environ["PYTHONUTF8"] = "1"
+    if "--worker" in sys.argv:
+        try:
+            study.run_worker()
+        except KeyboardInterrupt:
+            pass
+        except Exception as e:
+            study.say("后台服务异常退出：" + str(e)[:260])
+            sys.exit(1)
+        return
     if not notify.acquire_single_instance("StudyInbox 工作台"):
         return
 

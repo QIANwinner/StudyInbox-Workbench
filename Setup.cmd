@@ -46,9 +46,8 @@ winget install --id DenoLand.Deno -e
 echo Reopen the terminal after installation.
 
 :config
-".venv\Scripts\python.exe" -X utf8 study.py --setup
-if errorlevel 1 goto error
-pause
+echo Launching StudyInbox Workbench (built-in visual onboarding wizard)...
+start "" ".venv\Scripts\pythonw.exe" -X utf8 app.py
 exit /b 0
 
 :error
