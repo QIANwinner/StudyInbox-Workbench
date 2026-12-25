@@ -201,7 +201,20 @@ class Api:
         self._window = None
         self._lock = threading.Lock()
         self._agy_cache = {"text": "", "ts": 0.0}
+        self._hash_cache = {}
         self._quitting = False
+
+    def _digest_cached(self, p: Path, st=None) -> str:
+        st = st or p.stat()
+        key = (str(p), st.st_size, st.st_mtime_ns)
+        cached = self._hash_cache.get(key)
+        if cached:
+            return cached
+        val = study.digest(p)
+        if len(self._hash_cache) > 512:
+            self._hash_cache.clear()
+        self._hash_cache[key] = val
+        return val
 
     def _set_window(self, window):
         self._window = window
@@ -386,8 +399,9 @@ class Api:
                 state_label = "unsupported"
                 if supported:
                     if ext in courses.LINKS:
-                        raw_txt = p.read_bytes().decode(
-                            "utf-16" if p.read_bytes().startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
+                        raw_b = p.read_bytes()
+                        raw_txt = raw_b.decode(
+                            "utf-16" if raw_b.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
                             errors="replace",
                         )
                         entries = web_ingest.extract_all_links(raw_txt)
@@ -406,7 +420,7 @@ class Api:
                                 state_label = "queued"
                     else:
                         if st.st_size <= 50 * 1024 * 1024:
-                            key = study.digest(p)
+                            key = self._digest_cached(p, st)
                             state_label = "done" if (study.DB / key / "finished").exists() else (
                                 "processing" if (study.DB / key).is_dir() else "queued"
                             )
@@ -547,7 +561,7 @@ class Api:
         for p in inbox.iterdir():
             if p.is_file() and p.stat().st_size <= 80 * 1024 * 1024:
                 try:
-                    existing_hashes[study.digest(p)] = p.name
+                    existing_hashes[self._digest_cached(p)] = p.name
                 except OSError:
                     pass
 
@@ -598,9 +612,12 @@ class Api:
             self._record_category(new_keys, cat)
 
         auto_started = False
-        if added and not _is_watcher_running():
-            res = self.start_watcher()
-            auto_started = bool(res.get("ok"))
+        if added:
+            if not _is_watcher_running():
+                res = self.start_watcher()
+                auto_started = bool(res.get("ok"))
+            else:
+                study.wake_watcher()
 
         return {
             "ok": True,
@@ -660,6 +677,8 @@ class Api:
         if not _is_watcher_running():
             res = self.start_watcher()
             auto_started = bool(res.get("ok"))
+        else:
+            study.wake_watcher()
         return {
             "ok": True,
             "count": len(urls),
@@ -1414,6 +1433,7 @@ def main():
         try:
             if api._config().get("minimize_to_tray", False):
                 window.hide()
+                notify.trim_process_memory()
                 notify.send_toast("StudyInbox 已最小化到托盘", "右键右下角托盘图标可随时恢复或退出。")
                 return False
         except Exception:
@@ -1424,6 +1444,7 @@ def main():
     def on_loaded():
         _set_win_dark_titlebar(window, theme == "dark")
         _bind_drag_drop(window, api)
+        notify.trim_process_memory()
 
     window.events.closing += on_closing
     window.events.loaded += on_loaded

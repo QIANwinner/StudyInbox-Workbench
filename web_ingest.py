@@ -10,9 +10,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-import pymupdf as pdf
-
 import courses
+
+
+def _pdf():
+    import pymupdf
+    return pymupdf
+
+
+def __getattr__(name):
+    if name == "pdf":
+        m = _pdf()
+        globals()["pdf"] = m
+        return m
+    raise AttributeError(name)
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
@@ -127,7 +138,7 @@ class ArxivDoc:
                 raise RuntimeError("未能从 arXiv 下载到有效的 PDF 文件。")
             tmp.write_bytes(data)
             tmp.replace(pdf_file)
-        self._doc = pdf.open(str(pdf_file))
+        self._doc = _pdf().open(str(pdf_file))
         self.needs_pass = self._doc.needs_pass
 
     def __enter__(self):

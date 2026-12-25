@@ -11,9 +11,30 @@ if not errorlevel 1 goto deps
 :usepython
 python -m venv .venv
 if errorlevel 1 goto error
+
 :deps
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --prefer-binary --upgrade -r requirements.txt
+echo [1/3] Installing lightweight core dependencies...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --prefer-binary --upgrade -r requirements-core.txt
 if errorlevel 1 goto error
+
+where ffmpeg >nul 2>nul
+if not errorlevel 1 (
+    echo [2/3] System ffmpeg detected in PATH; skipping 100 MB imageio-ffmpeg bundle.
+    goto ask_asr
+)
+echo [2/3] No system ffmpeg found; installing bundled imageio-ffmpeg...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --prefer-binary --upgrade "imageio-ffmpeg>=0.5"
+if errorlevel 1 goto error
+
+:ask_asr
+echo.
+echo [3/3] Optional: Local Whisper ASR (~270 MB) is only needed for videos WITHOUT subtitles.
+choice /C YN /D Y /T 15 /M "Install local Whisper speech transcription (faster-whisper)? [Default Y in 15s]"
+if errorlevel 2 goto check_deno
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --prefer-binary --upgrade -r requirements-asr.txt
+if errorlevel 1 goto error
+
+:check_deno
 where deno >nul 2>nul
 if not errorlevel 1 goto config
 echo YouTube may need Deno for JavaScript support.
@@ -23,12 +44,14 @@ choice /C YN /M "Install Deno using winget for YouTube support"
 if errorlevel 2 goto config
 winget install --id DenoLand.Deno -e
 echo Reopen the terminal after installation.
+
 :config
 ".venv\Scripts\python.exe" -X utf8 study.py --setup
 if errorlevel 1 goto error
 pause
 exit /b 0
+
 :error
-echo Setup incomplete. Check Python 3.11+, internet, Codex CLI login and AnkiConnect. See README.
+echo Setup incomplete. Check Python 3.11+, internet, AI backend, and AnkiConnect. See README.
 pause
 exit /b 1

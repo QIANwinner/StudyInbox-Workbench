@@ -1,0 +1,3 @@
+# Optional local speech-to-text module (~270 MB + model cache).
+# Only required when processing subtitle-less videos or local audio files.
+faster-whisper>=1.1,<2

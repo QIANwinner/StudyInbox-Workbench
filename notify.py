@@ -1,10 +1,31 @@
-"""Windows single-instance lock, native Toast notifications, and optional System Tray."""
+"""Windows single-instance lock, native Toast notifications, optional System Tray, and RAM trim."""
 import ctypes
+import gc
 import os
 import subprocess
 import threading
 
 _MUTEX_HANDLE = None
+
+
+def trim_process_memory() -> None:
+    """Trigger Python GC and ask Windows to trim unused working-set pages back to the OS."""
+    try:
+        gc.collect()
+    except Exception:
+        pass
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetProcessWorkingSetSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t]
+        kernel32.SetProcessWorkingSetSize.restype = ctypes.c_bool
+        handle = kernel32.GetCurrentProcess()
+        neg1 = ctypes.c_size_t(-1)
+        kernel32.SetProcessWorkingSetSize(handle, neg1, neg1)
+    except Exception:
+        pass
 
 
 def acquire_single_instance(window_title_prefix: str = "StudyInbox 工作台") -> bool:

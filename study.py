@@ -1,11 +1,53 @@
 """StudyInbox. Files are never moved, user notes and existing Anki cards never rewritten."""
-import base64, datetime, hashlib, html, json, os, re, shutil, subprocess, sys, tempfile, time
+import base64, datetime, gc, hashlib, html, io, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler
-import pymupdf as pdf
-from PIL import Image,ImageOps
-import io
 import enrich, courses, drills, providers, web_ingest, notify
+
+def _pdf():
+    import pymupdf
+    return pymupdf
+
+def _pil():
+    from PIL import Image, ImageOps
+    return Image, ImageOps
+
+def __getattr__(name):
+    if name=="pdf":
+        m=_pdf()
+        globals()["pdf"]=m
+        return m
+    if name in ("Image","ImageOps"):
+        Image,ImageOps=_pil()
+        globals()["Image"]=Image; globals()["ImageOps"]=ImageOps
+        return globals()[name]
+    raise AttributeError(name)
+
+def _release_pdf_cache():
+    m=sys.modules.get("pymupdf")
+    if m is not None:
+        try:m.TOOLS.store_shrink(100)
+        except Exception:pass
+    gc.collect()
+
+def wake_watcher():
+    try:
+        DB.mkdir(parents=True,exist_ok=True)
+        (DB/"wake.signal").write_text(str(time.time()),encoding="utf-8")
+    except OSError:pass
+
+def _wake_mtime():
+    p=DB/"wake.signal"
+    try:return p.stat().st_mtime_ns if p.is_file() else 0
+    except OSError:return 0
+
+def _sleep_or_wake(seconds,last_wake):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        cur=_wake_mtime()
+        if cur!=last_wake:return cur
+        time.sleep(min(0.25,max(0.05,end-time.monotonic())))
+    return last_wake
 
 HOME = Path(__file__).resolve().parent
 CONFIG = HOME / "settings.json"
@@ -183,11 +225,14 @@ def generate(doc,first,last,prior,state,on_stage=None,cfg=None):
     with tempfile.TemporaryDirectory(prefix="study_",ignore_cleanup_errors=True) as td:
         d=Path(td);imgs=[];pages={}
         text_only=(isinstance(doc,courses.Course) and not doc.media) or getattr(doc,"text_only",False)
+        if not text_only and isinstance(doc,courses.Course) and doc.media:
+            doc.preload_frames([i-1 for i in range(first,last+1)])
+        m_pdf=_pdf() if not text_only else None
         for i in range(first,last+1):
             pg=doc[i-1]
             if not text_only:
                 img=d/f"p{i}.png"; scale=1550/max(pg.rect.width,pg.rect.height)
-                pg.get_pixmap(matrix=pdf.Matrix(scale,scale),alpha=False).save(str(img))
+                pg.get_pixmap(matrix=m_pdf.Matrix(scale,scale),alpha=False).save(str(img))
                 imgs.append(img)
             pages[i]=pg.get_text()[:4500]
         context=build_guide(cfg)+"\n图片顺序和文件页号相同，页号依次为 "+str(list(pages))+"\n可检索的文本如下。evidence 优先逐字取自这些文本。\n"+json.dumps(pages,ensure_ascii=False)
@@ -213,7 +258,8 @@ def generate(doc,first,last,prior,state,on_stage=None,cfg=None):
 
 def document(src,state):
     ext=src.suffix.lower()
-    if ext==".pdf":return pdf.open(str(src))
+    m_pdf=_pdf()
+    if ext==".pdf":return m_pdf.open(str(src))
     if ext in {".pptx",".docx"}:
         out=state/"converted.pdf"
         if not out.exists():
@@ -224,14 +270,15 @@ def document(src,state):
                 subprocess.run([office,"-env:UserInstallation="+(d/"lo").as_uri(),"--headless","--convert-to","pdf","--outdir",str(d),str(src.resolve())],timeout=240,check=True,capture_output=True)
                 shutil.copyfile(next(d.glob("*.pdf")),out.with_suffix(".part"))
                 out.with_suffix(".part").replace(out)
-        return pdf.open(str(out))
+        return m_pdf.open(str(out))
+    Image,ImageOps=_pil()
     with Image.open(src) as original:
         im=ImageOps.exif_transpose(original)
         im.thumbnail((2600,2600))
         buf=io.BytesIO()
         im.convert("RGB").save(buf,"PNG")
-        image=pdf.open(stream=buf.getvalue(),filetype="png")
-    with image:return pdf.open(stream=image.convert_to_pdf(),filetype="pdf")
+        image=m_pdf.open(stream=buf.getvalue(),filetype="png")
+    with image:return m_pdf.open(stream=image.convert_to_pdf(),filetype="pdf")
 def ashtml(s):
     return re.sub(r"\$([^\n$]+)\$",lambda m:r"\("+m[1]+r"\)",html.escape(s).replace("\n","<br>"))
 def safe_md(s):
@@ -316,10 +363,12 @@ def one_batch(c,src,key,state,doc,a,b,previous,on_stage=None):
             with note.open("x",encoding="utf-8") as f:f.write(summary)
         data["note"]=str(note);put(file,data)
     if not data.get("queued"):
+        m_pdf=_pdf()
         for i in set(cd["page"] for cd in data["cards"] if cd["diagram"]):
             pg=doc[i-1];scale=1420/max(pg.rect.width,pg.rect.height)
-            pg.get_pixmap(matrix=pdf.Matrix(scale,scale),alpha=False).save(str(state/f"p{i}.png"))
+            pg.get_pixmap(matrix=m_pdf.Matrix(scale,scale),alpha=False).save(str(state/f"p{i}.png"))
         data["queued"]=True;put(file,data)
+    _release_pdf_cache()
     return data
 def location(d,i):return d.get("locations",{}).get(str(i),f"p. {i}")
 def draw(data,dest):
@@ -344,6 +393,9 @@ def send(c,file):
     if api("modelFieldNames",modelName=c["model"])!=c["fields"]:raise RuntimeError("笔记类型字段发生变化，暂不写入。")
     cloze_nm,cloze_flds=(_cloze_model() if c.get("card_type")=="cloze" else (None,None))
     api("createDeck",deck=d["deck"])
+    todo_cards=[cd for j,cd in enumerate(d["cards"]) if j not in d["done"]]
+    if todo_cards:
+        enrich.prefetch_audio_batch(c,todo_cards,DB)
     for j,cd in enumerate(d["cards"]):
         if j in d["done"]:continue
         i=cd["page"]; q=cd['question']
@@ -477,6 +529,9 @@ def process(c,src,key,url="",url_kind=""):
         report_progress(False,task_id=key,name=src.name,source=url,kind=kind,stage="error",
                         stage_label="处理中断，等待自动重试",error=str(e)[:140])
         raise
+    finally:
+        _release_pdf_cache()
+        notify.trim_process_memory()
 def dashboard(c):
     lines=["# 学习进度","","文档按实际文件页编号，视频按时间片段编号。待核对表示本批有内容无法确认，卡片已做筛选。","","| 资料 | 已处理至 | 卡片已入库 / 候选 | 有疑问的页或片段 |","|---|---:|---:|---|"]
     for directory in sorted(DB.iterdir()):
@@ -505,7 +560,7 @@ def run(c):
     source=Path(c["root"])/"AI收件夹"
     if not source.is_dir():raise RuntimeError("找不到原收件夹，请确认仓库在线。")
     say("正在等待资料。只处理这个文件夹第一层的支持格式："+str(source))
-    cache={};later={};next_drill=0;anki_offline_logged=False
+    cache={};later={};next_drill=0;anki_offline_logged=False;last_wake=_wake_mtime()
     for f in DB.glob("*/[0-9]*.json"):
         d=get(f)
         if "note" in d:
@@ -514,7 +569,7 @@ def run(c):
     while True:
         if pending(c): dashboard(c)
         if later.get("pause",0)>time.time():
-            time.sleep(45);continue
+            last_wake=_sleep_or_wake(45,last_wake);continue
         if time.time()>=next_drill:
             next_drill=time.time()+600
             try:
@@ -537,14 +592,15 @@ def run(c):
                 stat=src.stat();k=(src,stat.st_size,stat.st_mtime_ns)
                 if not k[1] or later.get(k,0)>time.time():continue
                 if k not in cache:
-                    time.sleep(4)
+                    time.sleep(0.4 if stat.st_size<2*1024*1024 else 1.5)
                     st=src.stat()
                     if (st.st_size,st.st_mtime_ns)!=k[1:]:continue
                     cache[k]=digest(src)
                 ext=src.suffix.lower()
                 if ext in courses.SUBS|courses.MEDIA and not c.get("video"):continue
                 if ext in courses.LINKS:
-                    raw_text=src.read_bytes().decode("utf-16" if src.read_bytes().startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig",errors="replace")
+                    raw_b=src.read_bytes()
+                    raw_text=raw_b.decode("utf-16" if raw_b.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig",errors="replace")
                     entries=web_ingest.extract_all_links(raw_text)
                     if not entries:
                         later[k]=time.time()+3600;continue
@@ -578,7 +634,8 @@ def run(c):
                 later[k]=time.time()+(1800 if "额度" in str(e) else 120)
                 if "额度" in str(e):
                     later["pause"]=time.time()+1800;break
-        time.sleep(35)
+        notify.trim_process_memory()
+        last_wake=_sleep_or_wake(30,last_wake)
 if __name__=="__main__":
     try:
         if "--setup" in sys.argv:

@@ -1,10 +1,21 @@
 """Turn public course links, audio, video and subtitle files into dated course segments."""
-import re, json, subprocess, sys, tempfile, html, textwrap, wave
+import gc, re, json, subprocess, sys, tempfile, html, textwrap, wave
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit,parse_qs
 from pathlib import Path
-import pymupdf as pdf
 from enrich import ffmpeg
-from functools import lru_cache
+import notify
+
+def _pdf():
+    import pymupdf
+    return pymupdf
+
+def __getattr__(name):
+    if name=="pdf":
+        m=_pdf()
+        globals()["pdf"]=m
+        return m
+    raise AttributeError(name)
 
 LINKS={".url",".txt",".links"}
 SUBS={".vtt",".srt",".json3"}
@@ -105,7 +116,7 @@ def cues(path):
 def pull(state,url):
     def call(opts):
         args=[sys.executable,"-m","yt_dlp","--ignore-config","--no-playlist","--no-progress","--no-warnings",
-               "--retries","2","--socket-timeout","25","--max-filesize","1500M","-o","media.%(ext)s",*opts,"--",url]
+               "--write-info-json","--retries","2","--socket-timeout","25","--max-filesize","1500M","-o","media.%(ext)s",*opts,"--",url]
         return subprocess.run(args,cwd=state,capture_output=True,timeout=2700,stdin=subprocess.DEVNULL)
     def cached():
         for p in sorted(state.glob("media.*")):
@@ -114,7 +125,7 @@ def pull(state,url):
                     rows=cues(p)
                     if rows:return rows,None
                 except (ValueError,KeyError,TypeError):pass
-        for p in state.glob("media.*"):
+        for p in sorted(state.glob("media.*")):
             if p.suffix.lower() in MEDIA and p.stat().st_size>100:return [],p
     have=cached()
     if have:return have
@@ -127,36 +138,71 @@ def pull(state,url):
     if have:return have
     raise RuntimeError("无法获取可用字幕或音频。检查公开链接、网络、yt-dlp 与 Deno，或投放已获授权的本地媒体或字幕。")
 
-@lru_cache(maxsize=1)
+def _read_info_title(state):
+    for p in sorted(Path(state).glob("*.info.json")):
+        try:
+            data=json.loads(p.read_text(encoding="utf-8",errors="replace"))
+            t=str(data.get("title") or "").strip()
+            p.unlink(missing_ok=True)
+            if t and t.upper()!="NA":return t[:120]
+        except Exception:
+            p.unlink(missing_ok=True)
+    return ""
+
+_WHISPER_MODEL=None
+
 def whisper():
-    from faster_whisper import WhisperModel
-    return WhisperModel("base",device="cpu",compute_type="int8")
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is None:
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as e:
+            raise RuntimeError(
+                "当前为轻量核心安装，未安装本地无字幕语音转写模块（faster-whisper）。"
+                "如需转写无字幕视频，请在项目目录执行：.venv\\Scripts\\pip install -r requirements-asr.txt"
+            ) from e
+        _WHISPER_MODEL=WhisperModel("base",device="cpu",compute_type="int8")
+    return _WHISPER_MODEL
+
+def unload_whisper():
+    """Release the loaded Whisper model & CTranslate2 buffers back to the OS immediately."""
+    global _WHISPER_MODEL
+    if _WHISPER_MODEL is not None:
+        _WHISPER_MODEL=None
+        gc.collect()
+        notify.trim_process_memory()
+
 def transcribe(path,state,put,get,say,on_progress=None):
-    rows=[];index=0
-    while True:
-        offset=index*600
-        save=state/f"speech{index:05}.chunk"
-        if not save.exists():
-            say(f"本机转写 {ts(offset)} 起的音频，首用需下载多语言模型。")
-            if on_progress:on_progress("transcribe",f"本机 Whisper 音频转写（{ts(offset)} 起）…",12,28,28,95)
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-                out=Path(td)/"part.wav"
-                subprocess.run([ffmpeg(),"-nostdin","-loglevel","error","-ss",str(offset),"-i",str(path),
-                                "-t","600","-vn","-ar","16000","-ac","1","-c:a","pcm_s16le",str(out)],
-                               check=True,capture_output=True,timeout=900)
-                with wave.open(str(out)) as audio:
-                    frames=audio.getnframes()
-                    length=frames/audio.getframerate()
-                    pcm=audio.readframes(frames)
-                batch=[]
-                if length>.1:
-                    import numpy as np
-                    samples=np.frombuffer(pcm,dtype=np.int16).astype(np.float32)/32768.0
-                    segments,_=whisper().transcribe(samples,beam_size=3,vad_filter=True,condition_on_previous_text=False)
-                    batch=[(round(s.start+offset,2),round(min(length,s.end)+offset,2),s.text.strip()) for s in segments if s.text.strip()]
-                put(save,dict(rows=batch,last=length<599.99))
-        info=get(save);rows+=info["rows"];index+=1
-        if info["last"]:break
+    rows=[];index=0;used_model=False
+    try:
+        while True:
+            offset=index*600
+            save=state/f"speech{index:05}.chunk"
+            if not save.exists():
+                say(f"本机转写 {ts(offset)} 起的音频，首用需下载多语言模型。")
+                if on_progress:on_progress("transcribe",f"本机 Whisper 音频转写（{ts(offset)} 起）…",12,28,28,95)
+                with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+                    out=Path(td)/"part.wav"
+                    subprocess.run([ffmpeg(),"-nostdin","-loglevel","error","-ss",str(offset),"-i",str(path),
+                                    "-t","600","-vn","-ar","16000","-ac","1","-c:a","pcm_s16le",str(out)],
+                                   check=True,capture_output=True,timeout=900)
+                    with wave.open(str(out)) as audio:
+                        frames=audio.getnframes()
+                        length=frames/audio.getframerate()
+                        pcm=audio.readframes(frames)
+                    batch=[]
+                    if length>.1:
+                        import numpy as np
+                        samples=np.frombuffer(pcm,dtype=np.int16).astype(np.float32)/32768.0
+                        used_model=True
+                        segments,_=whisper().transcribe(samples,beam_size=3,vad_filter=True,condition_on_previous_text=False)
+                        batch=[(round(s.start+offset,2),round(min(length,s.end)+offset,2),s.text.strip()) for s in segments if s.text.strip()]
+                    put(save,dict(rows=batch,last=length<599.99))
+            info=get(save);rows+=info["rows"];index+=1
+            if info["last"]:break
+    finally:
+        if used_model:
+            unload_whisper()
     if not rows:raise RuntimeError("未识别出人声，请提供同名 .srt 或 .vtt 字幕。")
     return rows
 
@@ -180,24 +226,29 @@ def frame(media,t):
 
 class Page:
     def __init__(self,d,index):
-        self.block=d.blocks[index];self.idx=index;self.media=d.media
-        self.rect=pdf.Rect(0,0,940,1160)
+        self.block=d.blocks[index];self.idx=index;self.media=d.media;self._course=d
+        self.rect=_pdf().Rect(0,0,940,1160)
     def get_text(self):
         return self.block["text"]
     def get_pixmap(self,**opts):
         b=self.block
-        with pdf.open() as tmp:
+        m_pdf=_pdf()
+        with m_pdf.open() as tmp:
             p=tmp.new_page(width=940,height=1160)
             p.insert_text((30,42),f"Segment {self.idx+1}   |   {ts(b['a'])} - {ts(b['b'])}",fontname="hebo",fontsize=22)
-            image=frame(self.media,(b["a"]+b["b"])/2)
-            if image:p.insert_image(pdf.Rect(30,64,910,538),stream=image)
+            cache=getattr(self._course,"_frame_cache",None)
+            if cache is not None and self.idx in cache:
+                image=cache.pop(self.idx)
+            else:
+                image=frame(self.media,(b["a"]+b["b"])/2)
+            if image:p.insert_image(m_pdf.Rect(30,64,910,538),stream=image)
             lines="\n".join(textwrap.wrap(b["text"],width=53))
-            p.insert_textbox(pdf.Rect(30,555 if image else 90,910,1150),lines,fontname="china-s",fontsize=16,lineheight=1.38)
+            p.insert_textbox(m_pdf.Rect(30,555 if image else 90,910,1150),lines,fontname="china-s",fontsize=16,lineheight=1.38)
             return p.get_pixmap(**opts)
 class Course:
     needs_pass=False
     def __init__(self,src,state,put,get,say,url="",on_progress=None):
-        self.url=url;self.media=None;self.title=""
+        self.url=url;self.media=None;self.title="";self._frame_cache={}
         index=state/"segments.data"
         if src and src.suffix.lower() in MEDIA:self.media=src
         if index.exists():
@@ -206,8 +257,8 @@ class Course:
             if url:
                 say("正在获取公开课程的字幕或音频…")
                 if on_progress:on_progress("fetch","正在获取课程字幕或音频…",2,12,10,105)
-                self.title=fetch_title(url)
                 rows,audio=pull(state,url)
+                self.title=_read_info_title(state) or fetch_title(url)
             elif src.suffix.lower() in SUBS:
                 rows=cues(src);audio=None
             else:
@@ -222,12 +273,20 @@ class Course:
             self.blocks=split(rows)
             put(index,dict(blocks=self.blocks,mode=self.mode,title=self.title))
             if url and audio and audio.parent==state:audio.unlink(missing_ok=True)
+    def preload_frames(self,indices):
+        if not self.media or len(indices)<=1:return
+        def _grab(i):
+            b=self.blocks[i]
+            return i,frame(self.media,(b["a"]+b["b"])/2)
+        with ThreadPoolExecutor(max_workers=min(4,len(indices))) as ex:
+            for i,img in ex.map(_grab,indices):
+                self._frame_cache[i]=img
     def label(self,i,j=None):
         return ts(self.blocks[i-1]['a'])+"–"+ts(self.blocks[(j or i)-1]['b'])
     def link(self,i):
         if not self.url:return ""
         return self.url+("&" if "?" in self.url else "?")+"t="+str(int(self.blocks[i-1]["a"]))
     def __enter__(self):return self
-    def __exit__(self,*args):pass
+    def __exit__(self,*args):self._frame_cache.clear()
     def __len__(self):return len(self.blocks)
     def __getitem__(self,i):return Page(self,i)

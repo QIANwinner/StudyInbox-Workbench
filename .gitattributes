@@ -1,0 +1,5 @@
+# Exclude heavy README preview screenshots and CI workflows from git archive Release zips
+# (keeps GitHub README previews intact while shrinking Windows Release zip from ~1.4 MB to <100 KB)
+docs/screenshots/ export-ignore
+.github/ export-ignore
+.gitattributes export-ignore

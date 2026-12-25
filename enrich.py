@@ -76,6 +76,71 @@ def _speak_sapi(text, cache, target):
         (d / "voice.mp3").replace(target)
     return target
 
+def _edge_cache_target(text, voice, cache):
+    name = "si_en_edge_" + hashlib.sha256(("edge|" + voice + "|" + text).encode()).hexdigest()[:28] + ".mp3"
+    return Path(cache) / name
+
+
+def prefetch_audio_batch(c, cards, root, max_concurrency=5):
+    """Concurrently pre-synthesize uncached Edge TTS audio clips for a batch of cards."""
+    if not c.get("speech", False):
+        return 0
+    if (c.get("tts_engine") or "sapi").lower() != "edge":
+        return 0
+    voice = c.get("tts_voice", "en-US-JennyNeural") or "en-US-JennyNeural"
+    english_only = c.get("speech_english_only", True)
+    cache = Path(root) / "voice-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+
+    jobs = {}
+    for card in cards or []:
+        for name in ("question", "answer"):
+            spoken = (card.get("spoken_" + name) or "").strip()
+            raw_field = card.get(name) or ""
+            text = spoken or re.sub(r"\$.*?\$", "", raw_field)
+            if english_only and not (is_english_text(raw_field) or is_english_text(spoken)):
+                continue
+            text = " ".join(str(text).split())[:800]
+            if not re.search("[a-zA-Z]", text):
+                continue
+            target = _edge_cache_target(text, voice, cache)
+            if not (target.is_file() and target.stat().st_size > 100):
+                jobs[target] = text
+    if not jobs:
+        return 0
+
+    try:
+        import edge_tts
+    except Exception:
+        return 0
+
+    async def _run_all():
+        sem = asyncio.Semaphore(max(1, int(max_concurrency)))
+        ok_count = 0
+
+        async def _one(target, text):
+            nonlocal ok_count
+            async with sem:
+                with tempfile.TemporaryDirectory(dir=cache, ignore_cleanup_errors=True) as tmp:
+                    out_mp3 = Path(tmp) / "voice.mp3"
+                    comm = edge_tts.Communicate(text, voice)
+                    await asyncio.wait_for(comm.save(str(out_mp3)), timeout=45)
+                    if out_mp3.is_file() and out_mp3.stat().st_size > 100:
+                        out_mp3.replace(target)
+                        ok_count += 1
+
+        await asyncio.gather(*(_one(t, txt) for t, txt in jobs.items()), return_exceptions=True)
+        return ok_count
+
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(_run_all())
+    except Exception:
+        return 0
+    finally:
+        loop.close()
+
+
 def speak(text, cache, engine="sapi", voice="en-US-JennyNeural"):
     text = " ".join(str(text).split())[:800]
     if not re.search("[a-zA-Z]", text):
@@ -86,8 +151,7 @@ def speak(text, cache, engine="sapi", voice="en-US-JennyNeural"):
     voice = voice or "en-US-JennyNeural"
 
     if engine == "edge":
-        name = "si_en_edge_" + hashlib.sha256(("edge|" + voice + "|" + text).encode()).hexdigest()[:28] + ".mp3"
-        target = cache / name
+        target = _edge_cache_target(text, voice, cache)
         if target.is_file() and target.stat().st_size > 100:
             return target
         try:

@@ -75,11 +75,11 @@ cd StudyInbox-Workbench
 
 ### 2. 初始化环境与配置
 1. 确保桌面 **Anki** 已打开，且已安装并启用 **AnkiConnect（2055492159）**（默认端口 `127.0.0.1:8765`）。
-2. 双击运行 **`Setup.cmd`**：
-   - 自动创建独立 `.venv` 并安装 `requirements.txt` 中的全部依赖；
-   - 选择你现有的 Obsidian 仓库根目录（自动创建 `AI收件夹` 与 `AI学习笔记`，不改动任何原有笔记）；
-   - 确认 Anki 用户、双字段问答笔记类型（如 `Basic` / `问答题`）、AnkiWeb 自动同步与每日 AI 请求上限；
-   - 生成本机 `settings.json`。
+2. 双击运行 **`Setup.cmd`**（支持轻量安装，最高省下 ~370 MB 磁盘空间）：
+   - 自动创建独立 `.venv` 并安装轻量核心依赖 [`requirements-core.txt`](requirements-core.txt)（约 140 MB）；
+   - 自动检测系统 `PATH` 是否已有 `ffmpeg`，已有则跳过 100 MB 的 `imageio-ffmpeg`；
+   - 可按需选择是否安装本机无字幕语音转写扩展 [`requirements-asr.txt`](requirements-asr.txt)（`faster-whisper`，约 270 MB；不装也能完整处理文档、图片、arXiv、网页与带字幕课程）；
+   - 选择你现有的 Obsidian 仓库根目录（自动创建 `AI收件夹` 与 `AI学习笔记`，不改动任何原有笔记），并生成本机 `settings.json`。
 
 ### 3. 启动桌面工作台
 - 双击 **`App.cmd`** 或无黑框脚本 **`StudyInbox工作台.vbs`** 启动桌面工作台；
@@ -111,7 +111,10 @@ StudyInbox-Workbench/
 ├── Start.cmd               # 命令行后台守护进程启动脚本
 ├── App.cmd                 # 桌面工作台启动脚本
 ├── StudyInbox工作台.vbs     # 无黑框静默启动桌面工作台脚本
-├── requirements.txt        # Python 依赖清单
+├── requirements.txt        # 完整 Python 依赖清单（含本机 Whisper）
+├── requirements-core.txt   # 轻量核心依赖（约 140 MB，跳过 Whisper 与冗余 FFmpeg）
+├── requirements-asr.txt    # 可选本机无字幕视频转写依赖（faster-whisper）
+├── .gitattributes          # 发行包自动排除预览大图，Release Zip < 100 KB
 ├── settings.example.json   # 配置文件示例（实际 settings.json 已加入 .gitignore）
 ├── test_local.py           # 离线单元测试（PDF/图片、断点、限额、去重、离线队列）
 └── test_features.py        # 离线功能测试（音视频抽帧、字幕、Canvas 拓扑、MP3 合成与错题过滤）

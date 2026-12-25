@@ -1,0 +1,9 @@
+# Lightweight core dependencies (~140 MB without system-ffmpeg fallback).
+# Supports PDF/PPTX/DOCX/Images, arXiv, Web Articles, Bilibili/YouTube subtitles,
+# Edge Neural TTS, Obsidian Canvas, AnkiConnect, and Desktop Workbench.
+pymupdf>=1.26.6,<2
+Pillow>=11,<15
+yt-dlp[default]
+pywebview>=5,<7
+edge-tts>=6.1
+pystray>=0.19
