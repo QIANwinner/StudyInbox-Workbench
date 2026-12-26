@@ -2,6 +2,12 @@
 
 All notable changes to **StudyInbox Workbench** are documented in this file.
 
+## [v1.1.2] - 2026-12-26
+### Added
+- **Auto Model Discovery for OpenAI-Compatible APIs & Ollama**: Entering API Base URL and API Key automatically fetches available models (with auto `/v1` normalization, reasoning-model `🧠` badge sorting, and live keyword filtering for large relays).
+- **Reasoning Effort Control (`reasoning_effort`)**: Select `Auto / None / Low / Medium / High` reasoning effort for thinking models (`o1/o3/o4`, `GPT-5`, `DeepSeek-R1`, `Gemini 2.5+/3`, `Claude 3.7/4`, `Qwen3`) with automatic graceful HTTP 400 fallback for non-reasoning models.
+- **One-Click Windows Autostart Toggle**: Manage silent boot autostart directly in Settings (`☁️ 同步与桌面`), supporting both source (`pythonw.exe`) and Python-free Portable (`--worker`) builds.
+
 ## [v1.1.1] - 2026-12-26
 ### Added
 - **Automatic Course MOC (`00_课程总览.md`)**: Every processed course automatically maintains a Map of Content linking all section notes, Canvas mind maps, and aggregated self-test questions.
