@@ -80,19 +80,37 @@
       <div class="sub-box" id="wizCustomBox" style="display:none;">
         <div class="field" id="wizApiBaseField">
           <label>API Base URL</label>
-          <input class="input" id="wizApiBase" type="text" value="https://api.openai.com/v1" placeholder="https://api.deepseek.com/v1">
+          <input class="input" id="wizApiBase" type="text" value="https://api.openai.com/v1" placeholder="https://api.deepseek.com/v1" oninput="scheduleModelDetect('wiz')" onblur="triggerModelDetect('wiz', false)">
         </div>
         <div class="field" id="wizApiKeyField">
           <label>API Key</label>
-          <input class="input" id="wizApiKey" type="password" placeholder="sk-...">
+          <input class="input" id="wizApiKey" type="password" placeholder="sk-..." oninput="scheduleModelDetect('wiz')" onblur="triggerModelDetect('wiz', false)">
         </div>
         <div class="field" id="wizOllamaField" style="display:none;">
           <label>Ollama 地址</label>
-          <input class="input" id="wizOllamaUrl" type="text" value="http://127.0.0.1:11434">
+          <input class="input" id="wizOllamaUrl" type="text" value="http://127.0.0.1:11434" oninput="scheduleModelDetect('wiz')" onblur="triggerModelDetect('wiz', false)">
+        </div>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <label for="wizCustomModel">选择或输入模型</label>
+            <button class="btn btn-sm" id="wizFetchModelsBtn" type="button" style="padding:2px 8px;font-size:11.5px;" onclick="triggerModelDetect('wiz', true)">🔄 识别模型</button>
+          </div>
+          <div id="wizModelStatus" style="font-size:11.5px;color:var(--muted);">输入 URL 与 Key 后将自动识别可用模型</div>
+          <div id="wizModelPickerWrap" style="display:none;flex-direction:column;gap:6px;">
+            <input class="input" id="wizModelFilter" type="text" style="padding:5px 9px;font-size:12px;display:none;" placeholder="🔍 输入关键词快速筛选模型…" oninput="filterDetectedModels('wiz')">
+            <select id="wizModelSelect" onchange="onModelSelectChange('wiz')"></select>
+          </div>
+          <input class="input" id="wizCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b" oninput="syncReasoningHint('wiz')">
         </div>
         <div class="field" style="margin-bottom:0;">
-          <label>模型名称</label>
-          <input class="input" id="wizCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+          <label for="wizReasoningEffort">推理强度（Reasoning Effort）</label>
+          <select id="wizReasoningEffort">
+            <option value="">自动（遵循模型默认）</option>
+            <option value="none">关闭思考（极速直出）</option>
+            <option value="low">低（Low · 快速省额度）</option>
+            <option value="medium">中（Medium · 均衡推荐）</option>
+            <option value="high">高（High · 深度推理）</option>
+          </select>
         </div>
       </div>
       <div class="field" style="margin-top:8px;">
@@ -487,19 +505,38 @@
               <div id="customProviderBox" class="sub-box" style="display:none;">
                 <div class="field" id="apiBaseField">
                   <label for="setApiBase">API Base URL</label>
-                  <input class="input" id="setApiBase" type="text" placeholder="例如 https://api.deepseek.com/v1">
+                  <input class="input" id="setApiBase" type="text" placeholder="例如 https://api.deepseek.com/v1" oninput="scheduleModelDetect('set')" onblur="triggerModelDetect('set', false)">
                 </div>
                 <div class="field" id="apiKeyField">
                   <label for="setApiKey">API Key</label>
-                  <input class="input" id="setApiKey" type="password" placeholder="sk-...">
+                  <input class="input" id="setApiKey" type="password" placeholder="sk-..." oninput="scheduleModelDetect('set')" onblur="triggerModelDetect('set', false)">
                 </div>
                 <div class="field" id="ollamaUrlField" style="display:none;">
                   <label for="setOllamaUrl">Ollama 服务地址</label>
-                  <input class="input" id="setOllamaUrl" type="text" placeholder="http://127.0.0.1:11434">
+                  <input class="input" id="setOllamaUrl" type="text" placeholder="http://127.0.0.1:11434" oninput="scheduleModelDetect('set')" onblur="triggerModelDetect('set', false)">
+                </div>
+                <div class="field">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <label for="setCustomModel">模型选择</label>
+                    <button class="btn btn-sm" id="setFetchModelsBtn" type="button" style="padding:2px 8px;font-size:11.5px;" onclick="triggerModelDetect('set', true)">🔄 识别模型</button>
+                  </div>
+                  <div id="setModelStatus" style="font-size:11.5px;color:var(--muted);">输入 URL 与 Key 后将自动识别可用模型</div>
+                  <div id="setModelPickerWrap" style="display:none;flex-direction:column;gap:6px;">
+                    <input class="input" id="setModelFilter" type="text" style="padding:5px 9px;font-size:12px;display:none;" placeholder="🔍 输入关键词快速筛选模型（如 gemini / deepseek / claude）…" oninput="filterDetectedModels('set')">
+                    <select id="setModelSelect" onchange="onModelSelectChange('set')"></select>
+                  </div>
+                  <input class="input" id="setCustomModel" type="text" placeholder="识别后可直接下拉选择，也可手动输入模型名" oninput="syncReasoningHint('set')">
                 </div>
                 <div class="field" style="margin-bottom:0;">
-                  <label for="setCustomModel">模型名称</label>
-                  <input class="input" id="setCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
+                  <label for="setReasoningEffort">推理强度（Reasoning Effort）</label>
+                  <select id="setReasoningEffort">
+                    <option value="">自动（遵循模型默认）</option>
+                    <option value="none">关闭思考（极速直出）</option>
+                    <option value="low">低（Low · 快速省额度）</option>
+                    <option value="medium">中（Medium · 均衡推荐）</option>
+                    <option value="high">高（High · 深度推理）</option>
+                  </select>
+                  <small id="setReasoningHint">支持 o3 / GPT-5 / DeepSeek-R1 / Gemini 2.5+ / Qwen3 等思考模型；非思考模型会自动兼容忽略</small>
                 </div>
               </div>
               <div class="field" style="margin-bottom:10px;">

@@ -20,6 +20,7 @@
  "api_base": "https://api.openai.com/v1",
  "api_key": "",
  "ollama_url": "http://127.0.0.1:11434",
+ "reasoning_effort": "",
  "fallback_provider": "",
  "fallback_model": "",
  "persona": "全英文授课的通信工程专业大一本科生（高数、线性代数、概率论、电路、C/Python、信号基础）",

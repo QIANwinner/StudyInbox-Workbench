@@ -452,7 +452,9 @@ function populateSettings(s) {
   document.getElementById("setApiKey").value = s.config.api_key || "";
   document.getElementById("setOllamaUrl").value = s.config.ollama_url || "http://127.0.0.1:11434";
   document.getElementById("setCustomModel").value = (s.config.ai_provider && s.config.ai_provider !== "agy") ? curModel : "";
+  document.getElementById("setReasoningEffort").value = s.config.reasoning_effort || "";
   syncProviderUI();
+  syncReasoningHint("set");
 
   const presetWrap = document.getElementById("presetButtons");
   presetWrap.innerHTML = (s.presets || []).map((p, idx) =>
@@ -506,6 +508,161 @@ function syncProviderUI() {
   document.getElementById("apiBaseField").style.display = p === "openai" ? "flex" : "none";
   document.getElementById("apiKeyField").style.display = p === "openai" ? "flex" : "none";
   document.getElementById("ollamaUrlField").style.display = p === "ollama" ? "flex" : "none";
+  if (p !== "agy") scheduleModelDetect("set");
+}
+
+/* Auto Model Discovery & Reasoning Effort Helpers (shared by Settings & Wizard) */
+const detectedModelsStore = { set: [], wiz: [] };
+const detectTimers = { set: null, wiz: null };
+const lastDetectSig = { set: "", wiz: "" };
+
+function _detectIds(scope) {
+  const s = scope === "wiz" ? "wiz" : "set";
+  return {
+    provider: document.getElementById(s === "wiz" ? "wizProvider" : "setProvider"),
+    apiBase: document.getElementById(s === "wiz" ? "wizApiBase" : "setApiBase"),
+    apiKey: document.getElementById(s === "wiz" ? "wizApiKey" : "setApiKey"),
+    ollamaUrl: document.getElementById(s === "wiz" ? "wizOllamaUrl" : "setOllamaUrl"),
+    status: document.getElementById(s + "ModelStatus"),
+    wrap: document.getElementById(s + "ModelPickerWrap"),
+    filter: document.getElementById(s + "ModelFilter"),
+    select: document.getElementById(s + "ModelSelect"),
+    input: document.getElementById(s + "CustomModel"),
+    btn: document.getElementById(s + "FetchModelsBtn"),
+    hint: document.getElementById(s + "ReasoningHint"),
+  };
+}
+
+function scheduleModelDetect(scope) {
+  if (detectTimers[scope]) clearTimeout(detectTimers[scope]);
+  detectTimers[scope] = setTimeout(() => triggerModelDetect(scope, false), 650);
+}
+
+async function triggerModelDetect(scope, force = false) {
+  const el = _detectIds(scope);
+  if (!el.provider) return;
+  const prov = el.provider.value || "agy";
+  if (prov === "agy") return;
+  const base = (el.apiBase?.value || "").trim();
+  const key = (el.apiKey?.value || "").trim();
+  const ollama = (el.ollamaUrl?.value || "").trim();
+
+  if (prov === "openai") {
+    if (!/^https?:\/\/.+/i.test(base) || key.length < 6) {
+      if (force && el.status) {
+        el.status.style.color = "var(--warn)";
+        el.status.textContent = "请先填好以 http(s):// 开头的 API Base URL 和完整 API Key";
+      }
+      return;
+    }
+  } else if (prov === "ollama" && !/^https?:\/\/.+/i.test(ollama)) {
+    return;
+  }
+
+  const sig = `${prov}|${base}|${key}|${ollama}`;
+  if (!force && sig === lastDetectSig[scope] && detectedModelsStore[scope].length > 0) return;
+  lastDetectSig[scope] = sig;
+
+  if (el.btn) el.btn.disabled = true;
+  if (el.status) {
+    el.status.style.color = "var(--brand)";
+    el.status.textContent = "⏳ 正在自动识别可用模型…";
+  }
+  try {
+    const r = await api().fetch_provider_models({
+      ai_provider: prov,
+      api_base: base,
+      api_key: key,
+      ollama_url: ollama,
+    });
+    if (!r.ok) {
+      detectedModelsStore[scope] = [];
+      if (el.wrap) el.wrap.style.display = "none";
+      if (el.status) {
+        el.status.style.color = "var(--err)";
+        el.status.textContent = "✘ " + (r.error || "未能识别模型列表");
+      }
+      return;
+    }
+    if (prov === "openai" && r.normalized_base && r.normalized_base !== base && el.apiBase) {
+      el.apiBase.value = r.normalized_base;
+    }
+    detectedModelsStore[scope] = r.models || [];
+    if (el.wrap) el.wrap.style.display = "flex";
+    if (el.filter) {
+      el.filter.value = "";
+      el.filter.style.display = detectedModelsStore[scope].length > 10 ? "block" : "none";
+    }
+    renderDetectedModels(scope);
+    const curVal = (el.input?.value || "").trim();
+    const listIds = detectedModelsStore[scope].map(m => m.id);
+    if (!curVal && listIds.length) {
+      el.input.value = listIds[0];
+      if (el.select) el.select.value = listIds[0];
+    } else if (curVal && listIds.includes(curVal) && el.select) {
+      el.select.value = curVal;
+    }
+    syncReasoningHint(scope);
+    if (el.status) {
+      el.status.style.color = "var(--ok)";
+      const rCnt = detectedModelsStore[scope].filter(m => m.reasoning).length;
+      el.status.textContent = `✔ 已自动识别 ${r.count} 个模型` + (rCnt ? `（含 ${rCnt} 个 🧠 推理模型）` : "") + "，请下方选择";
+    }
+  } catch (e) {
+    if (el.status) {
+      el.status.style.color = "var(--err)";
+      el.status.textContent = "✘ 识别失败：" + (e.message || e);
+    }
+  } finally {
+    if (el.btn) el.btn.disabled = false;
+  }
+}
+
+function renderDetectedModels(scope) {
+  const el = _detectIds(scope);
+  if (!el.select) return;
+  const q = (el.filter?.value || "").trim().toLowerCase();
+  const all = detectedModelsStore[scope] || [];
+  const list = q ? all.filter(m => m.id.toLowerCase().includes(q)) : all;
+  const cur = (el.input?.value || "").trim();
+  const opts = list.map(m =>
+    `<option value="${esc(m.id)}">${m.reasoning ? "🧠 " : ""}${esc(m.id)}</option>`
+  );
+  if (cur && !list.some(m => m.id === cur)) {
+    opts.unshift(`<option value="${esc(cur)}">${esc(cur)}（当前手动输入）</option>`);
+  }
+  el.select.innerHTML = opts.length ? opts.join("") : '<option value="">（无匹配模型）</option>';
+  if (cur && [...el.select.options].some(o => o.value === cur)) {
+    el.select.value = cur;
+  }
+}
+
+function filterDetectedModels(scope) {
+  renderDetectedModels(scope);
+}
+
+function onModelSelectChange(scope) {
+  const el = _detectIds(scope);
+  if (!el.select || !el.input) return;
+  if (el.select.value) {
+    el.input.value = el.select.value;
+    if (scope === "set") setSettingsDirty(true);
+    syncReasoningHint(scope);
+  }
+}
+
+function syncReasoningHint(scope) {
+  const el = _detectIds(scope);
+  if (!el.hint || !el.input) return;
+  const mid = (el.input.value || "").trim();
+  const isR = /(?:^o[134](?:[-.]|$)|gpt-5|deepseek-r|reasoner|thinking|gemini-2\.5|gemini-3|claude-(?:3\.7|4|sonnet-4|opus-4)|qwq|qwen3|grok-3-mini|r1)/i.test(mid);
+  if (mid && isR) {
+    el.hint.style.color = "var(--brand)";
+    el.hint.textContent = `🧠 检测到「${mid}」支持深度思考，可直接调节上方推理强度（低/中/高/关闭）`;
+  } else {
+    el.hint.style.color = "var(--muted)";
+    el.hint.textContent = "支持 o3 / GPT-5 / DeepSeek-R1 / Gemini 2.5+ / Qwen3 等思考模型；非思考模型会自动兼容忽略";
+  }
 }
 
 function syncTtsControls() {
@@ -1128,6 +1285,7 @@ async function saveSettings() {
       api_base: document.getElementById("setApiBase").value,
       api_key: document.getElementById("setApiKey").value,
       ollama_url: document.getElementById("setOllamaUrl").value,
+      reasoning_effort: document.getElementById("setReasoningEffort").value,
       fallback_provider: document.getElementById("setFallbackProvider").value,
       fallback_model: document.getElementById("setFallbackModel").value,
       persona: document.getElementById("setPersona").value,
@@ -1575,6 +1733,7 @@ function wizSyncProvider() {
   document.getElementById("wizApiBaseField").style.display = p === "openai" ? "flex" : "none";
   document.getElementById("wizApiKeyField").style.display = p === "openai" ? "flex" : "none";
   document.getElementById("wizOllamaField").style.display = p === "ollama" ? "flex" : "none";
+  if (p !== "agy") scheduleModelDetect("wiz");
 }
 
 async function wizTestProvider() {
@@ -1625,6 +1784,7 @@ async function wizFinish() {
       api_base: document.getElementById("wizApiBase").value,
       api_key: document.getElementById("wizApiKey").value,
       ollama_url: document.getElementById("wizOllamaUrl").value,
+      reasoning_effort: document.getElementById("wizReasoningEffort")?.value || "",
       persona: preset.persona || "",
       card_lang: preset.card_lang || "en_exam",
       card_type: preset.card_type || "basic",

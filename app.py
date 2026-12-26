@@ -555,6 +555,7 @@ class Api:
         safe_cfg.setdefault("custom_prompt", "")
         safe_cfg.setdefault("fallback_provider", "")
         safe_cfg.setdefault("fallback_model", "")
+        safe_cfg.setdefault("reasoning_effort", "")
         if safe_cfg.get("api_key"):
             safe_cfg["has_api_key"] = True
         return {
@@ -992,6 +993,7 @@ class Api:
                 "api_base": str(payload.get("api_base") or "https://api.openai.com/v1").strip(),
                 "api_key": str(payload.get("api_key") or "").strip(),
                 "ollama_url": str(payload.get("ollama_url") or "http://127.0.0.1:11434").strip(),
+                "reasoning_effort": str(payload.get("reasoning_effort") or "").strip(),
                 "persona": str(payload.get("persona") or STUDY_PRESETS[0]["persona"]).strip(),
                 "card_lang": str(payload.get("card_lang") or "en_exam"),
                 "card_type": str(payload.get("card_type") or "basic"),
@@ -1008,6 +1010,16 @@ class Api:
             if not _is_watcher_running():
                 started = bool(self.start_watcher().get("ok"))
             return {"ok": True, "watcher_started": started}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def fetch_provider_models(self, patch: dict) -> dict:
+        try:
+            cfg = dict(self._config()) if study.CONFIG.is_file() else {}
+            for k in ("ai_provider", "api_base", "api_key", "ollama_url"):
+                if k in patch:
+                    cfg[k] = patch[k]
+            return providers.list_models(cfg)
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -1029,7 +1041,7 @@ class Api:
             if daily < 0:
                 return {"ok": False, "error": "每日请求上限不能为负数"}
             cfg["daily"] = daily
-        for s_key in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url", "fallback_provider", "fallback_model", "persona", "card_lang", "card_type", "card_density", "custom_prompt", "tts_engine", "tts_voice", "active_category"):
+        for s_key in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url", "reasoning_effort", "fallback_provider", "fallback_model", "persona", "card_lang", "card_type", "card_density", "custom_prompt", "tts_engine", "tts_voice", "active_category"):
             if s_key in patch:
                 cfg[s_key] = str(patch[s_key]).strip()
         if "theme" in patch and patch["theme"] in ("dark", "light"):

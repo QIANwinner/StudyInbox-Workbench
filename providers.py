@@ -134,6 +134,88 @@ def check_account(cfg: dict, agy_resolver=None, run_fn=None, verify_remote: bool
     raise RuntimeError(f"未知的 AI 后端类型：{provider}")
 
 
+_NON_CHAT_RE = re.compile(r"(?:embed|embedding|whisper|tts|dall-e|moderation|rerank|bge-|text-similarity|audio-|realtime|transcribe|imagen|veo)", re.I)
+_REASONING_RE = re.compile(r"(?:^o[134](?:[-.]|$)|gpt-5|deepseek-r|reasoner|thinking|gemini-2\.5|gemini-3|claude-(?:3\.7|4|sonnet-4|opus-4)|qwq|qwen3|grok-3-mini|r1)", re.I)
+
+
+def is_reasoning_model(model_id: str) -> bool:
+    return bool(_REASONING_RE.search(str(model_id or "")))
+
+
+def list_models(cfg: dict) -> dict:
+    """Auto-discover available models from OpenAI-compatible API (/models) or local Ollama (/api/tags)."""
+    provider = (cfg.get("ai_provider") or "agy").lower()
+    if provider == "openai":
+        base = (cfg.get("api_base") or "").strip().rstrip("/")
+        key = (cfg.get("api_key") or "").strip()
+        if not base or not key:
+            return {"ok": False, "error": "请先填写 API Base URL 与 API Key"}
+        if not re.match(r"^https?://", base, re.I):
+            return {"ok": False, "error": "API Base URL 需以 http:// 或 https:// 开头"}
+        headers = {"Authorization": f"Bearer {key}", "User-Agent": "StudyInbox-Workbench/1.0"}
+        clean_base = base[:-len("/chat/completions")] if base.endswith("/chat/completions") else base
+        candidates = [clean_base + "/models"]
+        if not re.search(r"/v\d+(?:beta\d*)?$", clean_base, re.I):
+            candidates.append(clean_base + "/v1/models")
+
+        last_err = ""
+        used_base = clean_base
+        data = None
+        for url in candidates:
+            try:
+                req = Request(url, headers=headers)
+                with urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode("utf-8", "replace"))
+                if url.endswith("/v1/models") and not clean_base.endswith("/v1"):
+                    used_base = clean_base + "/v1"
+                break
+            except HTTPError as e:
+                err_b = e.read().decode("utf-8", "replace")[:200]
+                last_err = f"HTTP {e.code}: {err_b}"
+                if e.code in (401, 403):
+                    return {"ok": False, "error": f"API Key 无效或无权限（HTTP {e.code}）"}
+                if e.code != 404:
+                    break
+            except Exception as e:
+                last_err = str(e)[:160]
+                break
+
+        if not isinstance(data, dict):
+            return {"ok": False, "error": f"无法自动获取模型列表（{last_err or '接口未返回 JSON'}），仍可手动输入模型名。"}
+
+        raw_list = data.get("data") if isinstance(data.get("data"), list) else (data.get("models") if isinstance(data.get("models"), list) else [])
+        ids = []
+        seen = set()
+        for item in raw_list:
+            mid = str(item.get("id") or item.get("name") or "").strip() if isinstance(item, dict) else str(item or "").strip()
+            if mid and mid not in seen:
+                seen.add(mid)
+                ids.append(mid)
+        if not ids:
+            return {"ok": False, "error": "接口已连通，但返回的模型列表为空，请手动输入模型名称。"}
+
+        # Sort: chat/reasoning models first, then alphabetical; non-chat utility models at the bottom
+        ids.sort(key=lambda m: (1 if _NON_CHAT_RE.search(m) else 0, 0 if is_reasoning_model(m) else 1, m.lower()))
+        items = [{"id": m, "reasoning": is_reasoning_model(m)} for m in ids]
+        return {"ok": True, "models": items, "count": len(items), "normalized_base": used_base}
+
+    if provider == "ollama":
+        base = (cfg.get("ollama_url") or "http://127.0.0.1:11434").strip().rstrip("/")
+        opener = build_opener(ProxyHandler({}))
+        try:
+            with opener.open(Request(base + "/api/tags"), timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+            ids = [str(m.get("name", "")).strip() for m in data.get("models", []) if m.get("name")]
+            if not ids:
+                return {"ok": False, "error": "Ollama 已在线，但尚未拉取本地模型（请先运行 ollama pull）"}
+            items = [{"id": m, "reasoning": is_reasoning_model(m)} for m in ids]
+            return {"ok": True, "models": items, "count": len(items)}
+        except Exception as e:
+            return {"ok": False, "error": f"无法连接本地 Ollama（{base}）：{str(e)[:120]}"}
+
+    return {"ok": True, "models": [], "count": 0}
+
+
 def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict) -> dict:
     base = (cfg.get("api_base") or "").strip().rstrip("/")
     key = (cfg.get("api_key") or "").strip()
@@ -163,6 +245,9 @@ def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, sch
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
     }
+    effort = (cfg.get("reasoning_effort") or "").strip().lower()
+    if effort in ("none", "low", "medium", "high"):
+        body["reasoning_effort"] = effort
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {key}",
@@ -170,7 +255,7 @@ def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, sch
     }
 
     last_err = ""
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             req = Request(endpoint, json.dumps(body, ensure_ascii=False).encode("utf-8"), headers)
             with urlopen(req, timeout=300) as resp:
@@ -185,12 +270,30 @@ def _ask_openai_compat(cfg: dict, work: Path, images: list[Path], text: str, sch
             last_err = f"HTTP {e.code}: {err_body}"
             if e.code in (401, 403, 429):
                 break
+            # Gracefully strip unsupported optional fields on 400/422 and retry immediately
+            if e.code in (400, 422):
+                changed = False
+                if "reasoning_effort" in body and re.search(r"reasoning|effort|unknown|unrecognized|extra|invalid", err_body, re.I):
+                    body.pop("reasoning_effort", None)
+                    changed = True
+                if "temperature" in body and re.search(r"temperature", err_body, re.I):
+                    body.pop("temperature", None)
+                    changed = True
+                if "response_format" in body and re.search(r"response_format|json_object", err_body, re.I):
+                    body.pop("response_format", None)
+                    changed = True
+                if changed and attempt < 2:
+                    continue
         except (URLError, TimeoutError, Exception) as e:
             last_err = str(e)
         if attempt == 0:
-            # Retry without response_format in case provider does not support json_object
             body.pop("response_format", None)
-            time.sleep(3)
+            time.sleep(2)
+        elif attempt == 1:
+            if "reasoning_effort" in body:
+                body.pop("reasoning_effort", None)
+            else:
+                break
 
     if re.search(r"429|rate limit|quota|insufficient|balance", last_err, re.I):
         raise RuntimeError("OpenAI 兼容 API 额度或速率受限：" + last_err[:160])
@@ -210,18 +313,29 @@ def _ask_ollama(cfg: dict, work: Path, images: list[Path], text: str, schema_obj
             for im in images
         ]
     body = {"model": model, "messages": [msg], "stream": False, "format": "json", "options": {"temperature": 0.2}}
+    effort = (cfg.get("reasoning_effort") or "").strip().lower()
+    if effort == "none":
+        body["think"] = False
+    elif effort in ("low", "medium", "high"):
+        body["think"] = True
     opener = build_opener(ProxyHandler({}))
-    req = Request(base + "/api/chat", json.dumps(body, ensure_ascii=False).encode("utf-8"), {"Content-Type": "application/json"})
-    try:
-        with opener.open(req, timeout=600) as resp:
-            raw = json.loads(resp.read().decode("utf-8", "replace"))
-        content = raw.get("message", {}).get("content", "")
-        parsed = _extract_json_dict(content, schema_obj)
-        if parsed is not None:
-            return parsed
-        raise RuntimeError("Ollama 返回内容不符合 JSON Schema：" + content[:200])
-    except Exception as e:
-        raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
+    for attempt in range(2):
+        req = Request(base + "/api/chat", json.dumps(body, ensure_ascii=False).encode("utf-8"), {"Content-Type": "application/json"})
+        try:
+            with opener.open(req, timeout=600) as resp:
+                raw = json.loads(resp.read().decode("utf-8", "replace"))
+            content = raw.get("message", {}).get("content", "")
+            parsed = _extract_json_dict(content, schema_obj)
+            if parsed is not None:
+                return parsed
+            raise RuntimeError("Ollama 返回内容不符合 JSON Schema：" + content[:200])
+        except HTTPError as e:
+            if attempt == 0 and "think" in body and e.code in (400, 422):
+                body.pop("think", None)
+                continue
+            raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
+        except Exception as e:
+            raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
 
 
 def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict,
