@@ -28,6 +28,56 @@ def trim_process_memory() -> None:
         pass
 
 
+def startup_shortcut_path():
+    from pathlib import Path
+
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+    return base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "StudyInbox.lnk"
+
+
+def get_autostart_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        return startup_shortcut_path().is_file()
+    except Exception:
+        return False
+
+
+def set_autostart(enabled: bool, target_path: str, arguments: str = "", working_dir: str = "") -> bool:
+    """Create or remove the Windows Startup shortcut for silent background auto-start."""
+    if os.name != "nt":
+        return False
+    lnk = startup_shortcut_path()
+    if not enabled:
+        try:
+            lnk.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
+    lnk.parent.mkdir(parents=True, exist_ok=True)
+    esc = lambda s: str(s or "").replace("'", "''")
+    ps = (
+        "$sh = New-Object -ComObject WScript.Shell; "
+        f"$sc = $sh.CreateShortcut('{esc(lnk)}'); "
+        f"$sc.TargetPath = '{esc(target_path)}'; "
+        f"$sc.Arguments = '{esc(arguments)}'; "
+        f"$sc.WorkingDirectory = '{esc(working_dir)}'; "
+        "$sc.WindowStyle = 7; "
+        "$sc.Description = 'StudyInbox AI Background Watcher'; "
+        "$sc.Save()"
+    )
+    r = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+        capture_output=True,
+        timeout=15,
+        stdin=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return r.returncode == 0 and lnk.is_file()
+
+
 def acquire_single_instance(window_title_prefix: str = "StudyInbox 工作台") -> bool:
     """Acquire a per-user Windows named mutex. If already running, focus existing window and return False."""
     global _MUTEX_HANDLE

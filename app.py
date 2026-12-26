@@ -556,6 +556,7 @@ class Api:
         safe_cfg.setdefault("fallback_provider", "")
         safe_cfg.setdefault("fallback_model", "")
         safe_cfg.setdefault("reasoning_effort", "")
+        safe_cfg["autostart"] = notify.get_autostart_enabled()
         if safe_cfg.get("api_key"):
             safe_cfg["has_api_key"] = True
         return {
@@ -1050,6 +1051,17 @@ class Api:
         for b_key in ("strict_audit", "speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
             if b_key in patch:
                 cfg[b_key] = bool(patch[b_key])
+        if "autostart" in patch:
+            want_auto = bool(patch["autostart"])
+            if getattr(sys, "frozen", False):
+                ok_auto = notify.set_autostart(want_auto, sys.executable, "--worker", str(HOME))
+            else:
+                pyw = HOME / ".venv" / "Scripts" / "pythonw.exe"
+                target_py = str(pyw) if pyw.is_file() else sys.executable
+                ok_auto = notify.set_autostart(want_auto, target_py, f'-X utf8 -u "{HOME / "study.py"}"', str(HOME))
+            if not ok_auto:
+                return {"ok": False, "error": "更新 Windows 开机自启动项失败，请检查权限或杀软拦截"}
+            cfg["autostart"] = want_auto
         study.put(study.CONFIG, cfg)
         restarted = False
         if restart_if_running and _is_watcher_running():

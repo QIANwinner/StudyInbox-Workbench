@@ -486,6 +486,8 @@ function populateSettings(s) {
   document.getElementById("setCloud").checked = !!s.config.cloud;
   document.getElementById("setToast").checked = s.config.toast !== false;
   document.getElementById("setTray").checked = !!s.config.minimize_to_tray;
+  const autoEl = document.getElementById("setAutostart");
+  if (autoEl) autoEl.checked = !!s.config.autostart;
   document.getElementById("connInfo").textContent =
     `Obsidian 仓库：${s.config.root} ｜ Anki 用户：${s.config.profile}（${s.config.model}）`;
   settingsLoaded = true;
@@ -1304,6 +1306,7 @@ async function saveSettings() {
       cloud: document.getElementById("setCloud").checked,
       toast: document.getElementById("setToast").checked,
       minimize_to_tray: document.getElementById("setTray").checked,
+      autostart: !!document.getElementById("setAutostart")?.checked,
     };
     const r = await api().save_settings(patch, true);
     if (!r.ok) { toast(r.error, "err"); return; }
