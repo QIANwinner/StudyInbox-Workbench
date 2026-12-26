@@ -281,8 +281,10 @@ function renderProgressList() {
     const catBadge = it.category ? `<span class="cat-tag">${esc(it.category)}</span>` : "";
     const btns = [];
     if (it.cards_total > 0) btns.push(`<button class="btn btn-sm" data-id="${encodeURIComponent(it.id)}" onclick="openCardPreviewBtn(this)">卡片 (${it.cards_total})</button>`);
-    if (it.md_rel) btns.push(`<button class="btn btn-sm btn-primary" data-obsidian="${encodeURIComponent(it.md_rel)}" onclick="openObsidianBtn(this)">讲义</button>`);
+    if (it.md_rel) btns.push(`<button class="btn btn-sm btn-primary" data-obsidian="${encodeURIComponent(it.md_rel)}" onclick="openObsidianBtn(this)">${it.moc_rel && it.md_rel === it.moc_rel ? "总览" : "讲义"}</button>`);
     if (it.cv_rel) btns.push(`<button class="btn btn-sm" data-obsidian="${encodeURIComponent(it.cv_rel)}" onclick="openObsidianBtn(this)">导图</button>`);
+    if (it.cards_total > 0) btns.push(`<button class="btn btn-sm" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="openExportModalBtn(this)" title="导出 .apkg 共享牌组或完整合并讲义">📦 导出</button>`);
+    btns.push(`<button class="btn btn-sm" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="promptRegenerateItem(this)" title="保留原始课件/链接，用当前新设置重新制卡">🔄 重做</button>`);
     if (it.source_url) btns.push(`<button class="btn btn-sm" data-url="${encodeURIComponent(it.source_url)}" onclick="openUrlBtn(this)">原文</button>`);
     btns.push(`<button class="btn btn-sm btn-danger" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="promptDeleteItem(this)">删除</button>`);
     return `<div class="row ${checked ? 'selected' : ''}">
@@ -460,7 +462,11 @@ function populateSettings(s) {
   document.getElementById("setPersona").value = s.config.persona || "";
   document.getElementById("setCardLang").value = s.config.card_lang || "en_exam";
   document.getElementById("setCardType").value = s.config.card_type || "basic";
+  document.getElementById("setCardDensity").value = s.config.card_density || "balanced";
+  document.getElementById("setCustomPrompt").value = s.config.custom_prompt || "";
   document.getElementById("setDaily").value = s.config.daily ?? 12;
+  document.getElementById("setFallbackProvider").value = s.config.fallback_provider || "";
+  document.getElementById("setFallbackModel").value = s.config.fallback_model || "";
 
   document.getElementById("setStrictAudit").checked = s.config.strict_audit !== false;
   document.getElementById("setSpeech").checked = !!s.config.speech;
@@ -1122,9 +1128,13 @@ async function saveSettings() {
       api_base: document.getElementById("setApiBase").value,
       api_key: document.getElementById("setApiKey").value,
       ollama_url: document.getElementById("setOllamaUrl").value,
+      fallback_provider: document.getElementById("setFallbackProvider").value,
+      fallback_model: document.getElementById("setFallbackModel").value,
       persona: document.getElementById("setPersona").value,
       card_lang: document.getElementById("setCardLang").value,
       card_type: document.getElementById("setCardType").value,
+      card_density: document.getElementById("setCardDensity").value,
+      custom_prompt: document.getElementById("setCustomPrompt").value,
       daily: parseInt(document.getElementById("setDaily").value || "12", 10),
       strict_audit: document.getElementById("setStrictAudit").checked,
       speech: document.getElementById("setSpeech").checked,
@@ -1246,6 +1256,50 @@ async function runModalConfirm() {
     cancelBtn.disabled = false;
     cBtn.textContent = "确认同步删除";
   }
+}
+
+/* Export (.apkg / Merged .md) & Regenerate Item */
+let activeExportItemId = "";
+function openExportModalBtn(btn) {
+  activeExportItemId = decodeURIComponent(btn.dataset.id);
+  document.getElementById("exportModalTitle").textContent = decodeURIComponent(btn.dataset.title);
+  document.getElementById("exportModal").classList.add("show");
+}
+function closeExportModal() {
+  document.getElementById("exportModal").classList.remove("show");
+}
+async function runExportItem(fmt) {
+  if (!activeExportItemId) return;
+  const btn = document.getElementById(fmt === "apkg" ? "exportApkgBtn" : "exportMdBtn");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "正在导出…";
+  try {
+    const r = await api().export_item(activeExportItemId, fmt);
+    if (!r.ok) { toast(r.error || "导出失败", "err"); return; }
+    toast(`已导出 ${r.filename}（${r.size}），已为你打开所在目录`, "ok");
+    closeExportModal();
+  } catch (e) {
+    toast("导出失败：" + (e.message || e), "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+function promptRegenerateItem(btn) {
+  const id = decodeURIComponent(btn.dataset.id);
+  const title = decodeURIComponent(btn.dataset.title);
+  openModal("确认用当前设置重新生成该项目？", title, [
+    "保留 AI收件夹 中的原始课件或课程链接不动",
+    "清除该项目旧版 Obsidian 讲义、导图与 Anki 子牌组卡片",
+    "立即唤醒后台，使用当前最新的 AI 引擎、制卡语言、模板与密度重新生成"
+  ], "确认重新生成", async () => {
+    const r = await api().regenerate_item(id);
+    if (!r.ok) throw new Error(r.error || "重做失败");
+    toast(`已触发重新生成「${r.filename}」` + (r.warning ? `（提示：${r.warning}）` : ""), "ok");
+    await refreshState();
+  });
 }
 
 function promptDeleteItem(btn) {

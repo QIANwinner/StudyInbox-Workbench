@@ -1,5 +1,9 @@
 # StudyInbox Workbench · AI 学习收件夹（多 AI 引擎 + Obsidian + Anki）
 
+<p align="center">
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/QIANwinner/StudyInbox-Workbench/releases/latest">下载便携版</a>
+</p>
+
 [![Offline Tests](https://github.com/QIANwinner/StudyInbox-Workbench/actions/workflows/test.yml/badge.svg)](https://github.com/QIANwinner/StudyInbox-Workbench/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/QIANwinner/StudyInbox-Workbench?color=18a999)](https://github.com/QIANwinner/StudyInbox-Workbench/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -40,11 +44,10 @@
 - **干净日志管理**：`watcher.log` 对 Anki 离线状态去重不再每 10 分钟刷屏，超过 800 行自动滚动保留最新 500 行；AI 调用恢复后自动清理过期 `last_ai_error.log`；日志页支持「清空日志」。
 
 ### 2. 多 AI 引擎与个性化制卡流水线
-- **三大可插拔 AI 后端（设置页支持一键「测试连接」）**：
-  - **Antigravity CLI (`agy`)**：支持 Gemini 系列模型，带 JSON Schema 强校验。
-  - **OpenAI 兼容 API (`openai`)**：支持 DeepSeek、OpenRouter、硅基流动、OneAPI 等任意 `/v1/chat/completions` 接口（支持图文多模态输入）。
-  - **Ollama 本地大模型 (`ollama`)**：完全离线、免 API Key 运行本地模型（如 `qwen2.5`、`llama3.2-vision`）。
-- **可自定义学习画像、制卡语言与卡片题型**：内置 4 套快捷预设（工科全英文 / 考研中文 / 论文双语 / 通用自主学习），可自由填写学科画像、切换 `全英文考试 / 中英双语 / 全中文` 制卡语言，以及选择 **基础问答卡** 或 **Cloze 填空卡（自动检测 Anki `Cloze / 填空题` 笔记类型）**。
+- **课程总览 MOC + 一键导出分享 & 重新生成**：每门课自动生成 `00_课程总览.md` 索引页汇总全章微课、Canvas 导图与自测题；支持一键导出 **Anki 共享牌组（`.apkg`，不含个人复习记录）**或**完整合并讲义（`.md`）**发给同学；支持点击「🔄 重做」保留原始素材并用新模型/密度/模板一键重新制卡。
+- **三大可插拔 AI 后端 + 限流自动备用切换（Fallback）**：
+  - 支持 **Antigravity CLI (`agy`)**、**OpenAI 兼容 API**（DeepSeek / OpenRouter / 硅基流动等）与 **Ollama 本地大模型**，设置页可一键「测试连接」并配置**备用兜底模型**（主模型限流或超时自动无缝降级重试，挂机批处理不中断）。
+- **可自定义学习画像、制卡密度与补充指令**：内置 4 套快捷预设，可自由填写学科画像、切换 `全英文考试 / 中英双语 / 全中文` 制卡语言、选择 **基础问答卡** 或 **Cloze 填空卡**，并自由调节 **制卡密度（精简 3–5 / 均衡 5–8 / 详尽 8–12 张/批）** 与 **自定义补充提示词**。
 - **双轮严谨复核 / 单轮极速模式可选**：重要考试开启双轮复核逐项核对公式、上下标、单位与原文摘录降低幻觉；普通博客/速览关闭复核切换单轮极速模式，**提速 1 倍、省一半 AI 额度**。课件截图自动以高清晰度 JPEG（`quality=85`）压缩发送，体积减少 **70–85%**。
 - **Anki 卡片背面直达 Obsidian 讲义（反向深链）**：每张入库卡片背面底部自动附带 `obsidian://open?...` 深链，在 Anki 刷卡遗忘推导时点击即可直达对应 Obsidian 微课与 Canvas 导图。
 - **Edge 神经语音 + 本地离线 SAPI 双引擎**：支持免 API Key 的微软 **Edge Neural TTS**（5 种美式/英式自然音色，断网自动回退本机 SAPI + FFmpeg），支持「仅对英文卡片配音」与设置页一键窗内试听。

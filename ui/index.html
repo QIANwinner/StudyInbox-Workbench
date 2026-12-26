@@ -112,6 +112,22 @@
   </div>
 </div>
 
+<!-- Export Course Modal (.apkg / Merged Markdown) -->
+<div class="modal-backdrop" id="exportModal" onclick="if(event.target===this) closeExportModal()">
+  <div class="modal">
+    <h3>📦 导出与分享学习成果</h3>
+    <div class="modal-target" id="exportModalTitle">--</div>
+    <p style="font-size:12.5px;color:var(--muted);margin:0 0 14px;line-height:1.6;">导出文件将自动保存到 <code>AI学习笔记/导出分享/</code> 并为你打开文件夹定位，可直接发给同学使用。</p>
+    <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:14px;">
+      <button class="btn btn-primary" id="exportApkgBtn" type="button" style="justify-content:center;padding:10px;" onclick="runExportItem('apkg')">🃏 导出 Anki 共享牌组（.apkg · 不含个人复习进度）</button>
+      <button class="btn" id="exportMdBtn" type="button" style="justify-content:center;padding:10px;" onclick="runExportItem('md')">📝 导出完整合并讲义（单文件 .md · 含折叠自测题）</button>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-sm" type="button" onclick="closeExportModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
 <!-- Confirmation Modal -->
 <div class="modal-backdrop" id="confirmModal" onclick="if(event.target===this) closeModal()">
   <div class="modal">
@@ -486,9 +502,27 @@
                   <input class="input" id="setCustomModel" type="text" placeholder="例如 deepseek-chat / qwen2.5:7b">
                 </div>
               </div>
-              <div class="field" style="margin-bottom:0;">
+              <div class="field" style="margin-bottom:10px;">
                 <label for="setDaily">每日 AI 请求上限（0 表示不限）</label>
                 <input class="input" id="setDaily" type="number" min="0" max="999" value="12">
+              </div>
+              <div class="sub-box" style="margin-bottom:0;">
+                <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🛡️ 备用兜底模型（主模型限流或超时自动无缝切换）</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="setFallbackProvider">备用引擎</label>
+                    <select id="setFallbackProvider">
+                      <option value="">关闭（不自动降级）</option>
+                      <option value="agy">Antigravity CLI (agy)</option>
+                      <option value="openai">OpenAI 兼容 API</option>
+                      <option value="ollama">本地 Ollama</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="setFallbackModel">备用模型名</label>
+                    <input class="input" id="setFallbackModel" type="text" placeholder="如 gemini-4-neon-low / deepseek-chat">
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -500,24 +534,36 @@
               </div>
               <div class="field">
                 <label for="setPersona">学习者学科画像</label>
-                <textarea class="input" id="setPersona" rows="3" placeholder="例如：高校理工科学生，注重概念辨析、公式适用条件与核心推导"></textarea>
+                <textarea class="input" id="setPersona" rows="2" placeholder="例如：高校理工科学生，注重概念辨析、公式适用条件与核心推导"></textarea>
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-                <div class="field" style="margin-bottom:0;">
-                  <label for="setCardLang">制卡语言模式</label>
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+                <div class="field">
+                  <label for="setCardLang">制卡语言</label>
                   <select id="setCardLang">
-                    <option value="en_exam">全英文考试（英问英答+中文解析）</option>
-                    <option value="bilingual">中英双语（保留关键英文术语）</option>
-                    <option value="zh">纯中文精读与复习</option>
+                    <option value="en_exam">全英文考试</option>
+                    <option value="bilingual">中英双语</option>
+                    <option value="zh">纯中文复习</option>
                   </select>
                 </div>
-                <div class="field" style="margin-bottom:0;">
-                  <label for="setCardType">Anki 卡片模板模式</label>
+                <div class="field">
+                  <label for="setCardType">卡片模板</label>
                   <select id="setCardType">
-                    <option value="basic">问答题（正面提问 / 背面答案）</option>
-                    <option value="cloze">填空题（Cloze {{c1::...}} 挖空）</option>
+                    <option value="basic">问答题</option>
+                    <option value="cloze">Cloze 填空</option>
                   </select>
                 </div>
+                <div class="field">
+                  <label for="setCardDensity">制卡密度</label>
+                  <select id="setCardDensity">
+                    <option value="concise">精简（3–5 张/批）</option>
+                    <option value="balanced">均衡（5–8 张/批）</option>
+                    <option value="detailed">详尽（8–12 张/批）</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="setCustomPrompt">自定义补充指令（可选）</label>
+                <input class="input" id="setCustomPrompt" type="text" maxlength="400" placeholder="例如：每道公式卡必须附带工程物理意义或典型反例">
               </div>
             </div>
           </div>

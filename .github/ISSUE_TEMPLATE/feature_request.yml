@@ -1,0 +1,18 @@
+name: Feature Request / 功能建议
+description: Suggest an improvement or new feature for StudyInbox Workbench
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / 使用场景与痛点
+      placeholder: What learning workflow problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution / 期望的实现方式
+      placeholder: Describe how you envision this feature working.
+    validations:
+      required: true

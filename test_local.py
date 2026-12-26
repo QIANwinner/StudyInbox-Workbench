@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
         c['daily']=12;m.put(m.CONFIG,c)
         m.process(c,src,k)
         assert calls==[1,1,9,9] and not written
-        assert len(list(w.rglob("*.md")))==3
+        assert len(list(w.rglob("*.md")))==4 and any(p.name=="00_课程总览.md" for p in w.rglob("*.md"))
         assert m.get(m.DB/k/"000001.json")["held"]==[1,2]
         active[0]=True
         assert not m.pending(c) and len(written)==1

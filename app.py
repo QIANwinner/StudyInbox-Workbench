@@ -341,7 +341,11 @@ class Api:
                     else:
                         kind = _file_kind(Path(last.get("filename", "")).suffix)
                     cat = last.get("category") or (deck_parts[0] if len(deck_parts) >= 2 else "")
-                    md_rel = str(md_files[0].relative_to(root_path)).replace("\\", "/") if md_files else ""
+                    moc_file = dest / "00_课程总览.md" if dest.is_dir() else None
+                    moc_rel = str(moc_file.relative_to(root_path)).replace("\\", "/") if (moc_file and moc_file.is_file()) else ""
+                    non_moc_md = [f for f in md_files if f.name != "00_课程总览.md"]
+                    primary_md = moc_file if (moc_file and moc_file.is_file() and len(parts) > 1) else (non_moc_md[0] if non_moc_md else (md_files[0] if md_files else None))
+                    md_rel = str(primary_md.relative_to(root_path)).replace("\\", "/") if primary_md else ""
                     cv_rel = str(cv_files[0].relative_to(root_path)).replace("\\", "/") if cv_files else ""
                     items.append(
                         {
@@ -360,6 +364,7 @@ class Api:
                             "source_url": src_url,
                             "dest_dir": str(dest) if dest.is_dir() else "",
                             "md_rel": md_rel,
+                            "moc_rel": moc_rel,
                             "cv_rel": cv_rel,
                             "vault": vault_name,
                             "mtime": int(directory.stat().st_mtime),
@@ -546,6 +551,10 @@ class Api:
                 pass
         safe_cfg = dict(cfg)
         safe_cfg.setdefault("strict_audit", True)
+        safe_cfg.setdefault("card_density", "balanced")
+        safe_cfg.setdefault("custom_prompt", "")
+        safe_cfg.setdefault("fallback_provider", "")
+        safe_cfg.setdefault("fallback_model", "")
         if safe_cfg.get("api_key"):
             safe_cfg["has_api_key"] = True
         return {
@@ -1020,7 +1029,7 @@ class Api:
             if daily < 0:
                 return {"ok": False, "error": "每日请求上限不能为负数"}
             cfg["daily"] = daily
-        for s_key in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url", "persona", "card_lang", "card_type", "tts_engine", "tts_voice", "active_category"):
+        for s_key in ("ai_provider", "ai_model", "api_base", "api_key", "ollama_url", "fallback_provider", "fallback_model", "persona", "card_lang", "card_type", "card_density", "custom_prompt", "tts_engine", "tts_voice", "active_category"):
             if s_key in patch:
                 cfg[s_key] = str(patch[s_key]).strip()
         if "theme" in patch and patch["theme"] in ("dark", "light"):
@@ -1255,6 +1264,160 @@ class Api:
         except Exception:
             pass
         return {"ok": True, "deleted_anki": len(nids), "ankiweb_synced": synced, "remaining": len(cards)}
+
+    def export_item(self, item_id: str, fmt: str = "apkg", target_path: str = "") -> dict:
+        cfg = self._config()
+        if not item_id or "/" in item_id or "\\" in item_id or ".." in item_id:
+            return {"ok": False, "error": "无效的项目标识"}
+        sdir = study.DB / item_id
+        if not sdir.is_dir() or not self._safe_within(sdir, study.DB):
+            return {"ok": False, "error": "找不到该学习项目"}
+        parts = [study.get(f) for f in sorted(sdir.glob("[0-9]*.json"))]
+        if not parts:
+            return {"ok": False, "error": "该项目尚未生成完整批次，无法导出"}
+
+        first = parts[0]
+        deck = first.get("deck", "")
+        title = first.get("title") or first.get("filename") or item_id[:8]
+        safe_t = study.safe_label(title, 44)
+        notes_root = self._notes_dir(cfg)
+        root_path = Path(cfg["root"]).resolve()
+        export_dir = notes_root / "导出分享"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        fmt = (fmt or "apkg").lower()
+
+        if fmt == "apkg":
+            if not deck.startswith("AI学习::"):
+                return {"ok": False, "error": "该项目未关联有效 Anki 牌组"}
+            try:
+                study.check(cfg)
+                out = Path(target_path) if target_path else (export_dir / f"{safe_t}.apkg")
+                out.parent.mkdir(parents=True, exist_ok=True)
+                ok = study.api("exportPackage", deck=deck, path=str(out.resolve()), includeSched=False)
+                if not ok or not out.is_file():
+                    return {"ok": False, "error": "AnkiConnect 未能导出 .apkg 文件，请确认牌组非空"}
+                if not target_path and os.name == "nt":
+                    subprocess.Popen(["explorer.exe", "/select,", str(out.resolve())])
+                return {"ok": True, "format": "apkg", "path": str(out), "filename": out.name, "size": _fmt_size(out.stat().st_size)}
+            except Exception as e:
+                return {"ok": False, "error": f"导出 .apkg 失败（请确保桌面 Anki 在线）：{str(e)[:160]}"}
+
+        if fmt == "md":
+            out = Path(target_path) if target_path else (export_dir / f"{safe_t}_完整讲义.md")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            total_cards = sum(len(p.get("cards", [])) for p in parts)
+            lines = [
+                f"# {study.safe_md(title)}",
+                "",
+                f"> 来源：{study.safe_md(first.get('filename', ''))} ｜ 共 {len(parts)} 节微课 · {total_cards} 张闪卡 ｜ 导出时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}",
+            ]
+            if first.get("source"):
+                lines.append(f"> 原文链接：{first['source']}")
+            lines.append("")
+            for idx, p in enumerate(parts, 1):
+                span = p.get("range") or f"p. {p.get('start')}–{p.get('end')}"
+                lines.extend([
+                    f"## 第 {idx} 节 · {study.safe_md(p.get('title', ''))}（{span}）",
+                    "",
+                    study.safe_md(p.get("lesson", "")),
+                    "",
+                ])
+                if p.get("cards"):
+                    lines.append("### 本节自测闪卡")
+                    for c_i, cd in enumerate(p["cards"], 1):
+                        lines.append(f"\n**{c_i}. {study.safe_md(cd.get('question', ''))}**")
+                        ans = study.safe_md(cd.get("answer", ""))
+                        rsn = study.safe_md(cd.get("reason", ""))
+                        lines.append(f"> [!tip]- 展开答案与解析\n> **答案**：{ans}\n> \n> **解析**：{rsn}")
+                    lines.append("")
+            out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            md_rel = ""
+            try:
+                md_rel = str(out.resolve().relative_to(root_path)).replace("\\", "/")
+            except ValueError:
+                pass
+            if not target_path and os.name == "nt":
+                subprocess.Popen(["explorer.exe", "/select,", str(out.resolve())])
+            return {"ok": True, "format": "md", "path": str(out), "md_rel": md_rel, "filename": out.name, "size": _fmt_size(out.stat().st_size)}
+
+        return {"ok": False, "error": f"不支持的导出格式：{fmt}"}
+
+    def regenerate_item(self, item_id: str) -> dict:
+        """Delete old generated notes/cards for an item while KEEPING the source file/link in inbox, then re-run."""
+        cfg = self._config()
+        if not item_id or "/" in item_id or "\\" in item_id or ".." in item_id:
+            return {"ok": False, "error": "无效的项目标识"}
+        sdir = study.DB / item_id
+        if not sdir.is_dir() or not self._safe_within(sdir, study.DB):
+            return {"ok": False, "error": "找不到该项目的本地记录"}
+
+        decks = set()
+        note_tags = set()
+        dest_dirs = set()
+        filename = ""
+        source_url = ""
+        notes_root = self._notes_dir(cfg)
+        for bf in sorted(sdir.glob("[0-9]*.json")):
+            d = study.get(bf)
+            filename = d.get("filename") or filename
+            source_url = d.get("source") or source_url
+            deck = d.get("deck", "")
+            if deck.startswith("AI学习::"):
+                decks.add(deck)
+                dest_dirs.add(study.note_dest(cfg, deck))
+            for cd in d.get("cards", []):
+                note_tags.add(study.tag_for(bf, cd))
+
+        # Best-effort Anki cleanup so fresh cards replace old ones cleanly
+        anki_cleaned = False
+        anki_warn = ""
+        try:
+            study.check(cfg)
+            all_decks = set(study.api("deckNames") or [])
+            safe_decks = [dk for dk in sorted(decks) if dk.startswith("AI学习::") and dk in all_decks]
+            if safe_decks:
+                study.api("deleteDecks", decks=safe_decks, cardsToo=True)
+            nids = set()
+            for tg in note_tags:
+                for nid in study.api("findNotes", query=f"tag:{tg}") or []:
+                    nids.add(nid)
+            if nids:
+                study.api("deleteNotes", notes=sorted(nids))
+            if cfg.get("cloud"):
+                study.api("sync")
+            anki_cleaned = True
+        except Exception as e:
+            anki_warn = str(e)[:120]
+
+        for dest in dest_dirs:
+            if dest.is_dir() and self._safe_within(dest, notes_root):
+                shutil.rmtree(dest, ignore_errors=True)
+
+        # Preserve downloaded source caches if any? Remove all batch json/ok/draft/finished so it cleanly regenerates!
+        for pat in ("[0-9]*.json", "*.ok", "*.draft", "finished"):
+            for p in list(sdir.glob(pat)):
+                p.unlink(missing_ok=True)
+        # If no media/pdf cache inside sdir, remove sdir cleanly
+        if not any(sdir.iterdir()):
+            shutil.rmtree(sdir, ignore_errors=True)
+
+        try:
+            study.dashboard(cfg)
+        except Exception:
+            pass
+
+        # Restart watcher to clear any cooldown/cache and trigger immediate reprocessing
+        if _is_watcher_running():
+            self.restart_watcher()
+        else:
+            self.start_watcher()
+        study.wake_watcher()
+        return {
+            "ok": True,
+            "filename": filename or source_url or item_id[:8],
+            "anki_cleaned": anki_cleaned,
+            "warning": anki_warn,
+        }
 
     def update_single_card(self, item_id: str, batch_name: str, card_index: int,
                            question: str, answer: str, reason: str) -> dict:

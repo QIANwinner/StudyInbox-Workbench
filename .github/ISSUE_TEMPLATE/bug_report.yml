@@ -1,0 +1,34 @@
+name: Bug Report / 问题反馈
+description: Report a bug or unexpected behavior in StudyInbox Workbench
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version / 版本号
+      placeholder: "e.g. v1.1.1 (Portable or Source)"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI Backend / 使用的 AI 后端
+      options:
+        - Antigravity CLI (agy / Gemini)
+        - OpenAI-compatible API
+        - Local Ollama
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      placeholder: Describe what you did, what you expected, and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / 日志片段（请勿包含个人 API Key）
+      placeholder: Paste relevant lines from watcher.log or last_ai_error.log
+      render: text

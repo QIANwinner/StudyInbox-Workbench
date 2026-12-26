@@ -224,37 +224,13 @@ def _ask_ollama(cfg: dict, work: Path, images: list[Path], text: str, schema_obj
         raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
 
 
-def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, schema_obj: dict,
-           put_fn, agy_resolver=None, run_fn=None, cancel_check=None) -> dict:
-    """Dispatch structured AI prompt to the configured provider and clear stale error log on success."""
-    if cancel_check and cancel_check():
-        raise InterruptedError("SKIP_REQUESTED")
+def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict,
+                       put_fn, agy_resolver=None, run_fn=None, cancel_check=None) -> dict:
     provider = (cfg.get("ai_provider") or "agy").lower()
-    err_log = db_dir / "last_ai_error.log"
-
     if provider == "openai":
-        try:
-            res = _ask_openai_compat(cfg, work, images, text, schema_obj)
-            err_log.unlink(missing_ok=True)
-            return res
-        except Exception as e:
-            try:
-                err_log.write_text(str(e)[-8000:], encoding="utf-8")
-            except OSError:
-                pass
-            raise
-
+        return _ask_openai_compat(cfg, work, images, text, schema_obj)
     if provider == "ollama":
-        try:
-            res = _ask_ollama(cfg, work, images, text, schema_obj)
-            err_log.unlink(missing_ok=True)
-            return res
-        except Exception as e:
-            try:
-                err_log.write_text(str(e)[-8000:], encoding="utf-8")
-            except OSError:
-                pass
-            raise
+        return _ask_ollama(cfg, work, images, text, schema_obj)
 
     # Default: Antigravity CLI (agy)
     schema_file = work / "format.json"
@@ -320,21 +296,65 @@ def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, s
         if isinstance(payload, dict) and payload.get("status") == "SUCCESS":
             recovered = _try_extract_agy_json(payload, schema_obj, strict_req=False)
             if recovered is not None:
-                err_log.unlink(missing_ok=True)
                 return recovered
         if isinstance(payload, dict) and "interrupted" in str(payload.get("error", "")).lower():
             recovered = _try_extract_agy_json(payload, schema_obj, strict_req=True)
             if recovered is not None:
-                err_log.unlink(missing_ok=True)
                 return recovered
         last_err = (payload.get("error", "") if isinstance(payload, dict) else "") + "\n" + stderr + "\n" + stdout[-2000:]
         if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
             break
         if attempt == 0:
             time.sleep(5)
-    try:
-        err_log.write_text(last_err[-8000:], encoding="utf-8")
-    except OSError:
-        pass
     msg = "账号额度或速率限制" if re.search(r"usage limit|rate limit|quota|429", last_err, re.I) else "请检查 Antigravity CLI (agy) 登录与联网状态"
-    raise RuntimeError("Antigravity (Gemini) 未生成完整结果。" + msg)
+    err = RuntimeError("Antigravity (Gemini) 未生成完整结果。" + msg)
+    err._detail = last_err  # type: ignore[attr-defined]
+    raise err
+
+
+def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, schema_obj: dict,
+           put_fn, agy_resolver=None, run_fn=None, cancel_check=None, say_fn=None) -> dict:
+    """Dispatch structured AI prompt with optional automatic fallback failover on rate-limit/error."""
+    if cancel_check and cancel_check():
+        raise InterruptedError("SKIP_REQUESTED")
+    err_log = db_dir / "last_ai_error.log"
+    primary_prov = (cfg.get("ai_provider") or "agy").lower()
+    primary_model = (cfg.get("ai_model") or "gemini-4-neon-medium").strip()
+
+    try:
+        res = _dispatch_provider(cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check)
+        err_log.unlink(missing_ok=True)
+        return res
+    except InterruptedError:
+        raise
+    except Exception as primary_err:
+        fb_prov = (cfg.get("fallback_provider") or "").strip().lower()
+        fb_model = (cfg.get("fallback_model") or "").strip()
+        if fb_prov or fb_model:
+            eff_prov = fb_prov or primary_prov
+            eff_model = fb_model or primary_model
+            if (eff_prov, eff_model) != (primary_prov, primary_model):
+                if say_fn:
+                    say_fn(f"主模型（{primary_prov}/{primary_model}）暂不可用，自动切换至备用模型（{eff_prov}/{eff_model}）重试…")
+                fb_cfg = dict(cfg)
+                fb_cfg["ai_provider"] = eff_prov
+                fb_cfg["ai_model"] = eff_model
+                try:
+                    res = _dispatch_provider(fb_cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check)
+                    err_log.unlink(missing_ok=True)
+                    return res
+                except InterruptedError:
+                    raise
+                except Exception as fb_err:
+                    detail = f"[Primary {primary_prov}/{primary_model}]\n{getattr(primary_err, '_detail', str(primary_err))}\n\n[Fallback {eff_prov}/{eff_model}]\n{getattr(fb_err, '_detail', str(fb_err))}"
+                    try:
+                        err_log.write_text(detail[-8000:], encoding="utf-8")
+                    except OSError:
+                        pass
+                    raise RuntimeError(f"主模型与备用模型（{eff_prov}/{eff_model}）均调用失败：{str(fb_err)[:140]}") from fb_err
+        detail = getattr(primary_err, "_detail", str(primary_err))
+        try:
+            err_log.write_text(str(detail)[-8000:], encoding="utf-8")
+        except OSError:
+            pass
+        raise
