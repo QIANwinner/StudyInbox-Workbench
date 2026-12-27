@@ -2,6 +2,16 @@
 
 All notable changes to **StudyInbox Workbench** are documented in this file.
 
+## [v1.1.3] - 2026-12-27
+### Added
+- **Prominent Independent Output Toggles (`Obsidian 笔记 & 导图` / `Anki 卡片 & 同步`)**: Added a high-visibility toggle bar at the top of the Feed page (mirrored in Settings) to independently enable/disable Obsidian note generation and Anki card generation with guardrails preventing both from being disabled simultaneously.
+- **Zero-Anki & Quota-Saving Modes**: Turning off Anki cards instructs the AI to skip flashcard generation (`cards: []`), skips TTS synthesis and AnkiConnect calls (works even when desktop Anki is closed), omits empty self-test sections, and allows deleting note-only items offline. Turning off Obsidian notes focuses the AI purely on high-value flashcards without writing `.md` / `.canvas` files.
+- **Hot-Reloading Config in Background Watcher**: `study.py` automatically reloads `settings.json` before processing each item, so toggling output modes takes effect immediately without restarting the background service.
+- **Antigravity CLI `--effort` Pass-Through**: Configured `reasoning_effort` now forwards `--effort` natively to `agy`.
+
+### Fixed
+- **Antigravity (`agy`) Long-Video Stream Interruption Resilience**: Upgraded `agy` retry logic to 3-step backoff (`6s → 12s`) with automatic `--json-schema`-free raw JSON fallback (plus strict schema validation) when long Chinese batches trigger upstream `finished_reason: "interrupted"`, and replaced misleading login/network errors with accurate diagnostics.
+
 ## [v1.1.2] - 2026-12-26
 ### Added
 - **Auto Model Discovery for OpenAI-Compatible APIs & Ollama**: Entering API Base URL and API Key automatically fetches available models (with auto `/v1` normalization, reasoning-model `🧠` badge sorting, and live keyword filtering for large relays).
