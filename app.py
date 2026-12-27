@@ -360,6 +360,8 @@ class Api:
                             "total": last.get("total", 0),
                             "cards_done": cards_done,
                             "cards_total": cards_total,
+                            "anki_skipped": all(d.get("anki_skipped", False) for d in parts),
+                            "obsidian_skipped": all(d.get("obsidian_skipped", False) for d in parts),
                             "range": last.get("range", ""),
                             "source_url": src_url,
                             "dest_dir": str(dest) if dest.is_dir() else "",
@@ -488,6 +490,8 @@ class Api:
                     "api_key": "",
                     "ollama_url": "http://127.0.0.1:11434",
                     "daily": 12,
+                    "make_obsidian": True,
+                    "make_anki": True,
                     "strict_audit": True,
                     "speech": True,
                     "tts_engine": "edge",
@@ -550,6 +554,8 @@ class Api:
             except Exception:
                 pass
         safe_cfg = dict(cfg)
+        safe_cfg.setdefault("make_obsidian", True)
+        safe_cfg.setdefault("make_anki", True)
         safe_cfg.setdefault("strict_audit", True)
         safe_cfg.setdefault("card_density", "balanced")
         safe_cfg.setdefault("custom_prompt", "")
@@ -982,6 +988,8 @@ class Api:
                 "fields": [str(fields[0]), str(fields[1])],
                 "cloud": bool(payload.get("cloud", True)),
                 "daily": max(0, int(payload.get("daily", 12))),
+                "make_obsidian": bool(payload.get("make_obsidian", True)),
+                "make_anki": bool(payload.get("make_anki", True)),
                 "strict_audit": bool(payload.get("strict_audit", True)),
                 "speech": bool(payload.get("speech", True)),
                 "tts_engine": str(payload.get("tts_engine") or "edge"),
@@ -1048,9 +1056,11 @@ class Api:
         if "theme" in patch and patch["theme"] in ("dark", "light"):
             cfg["theme"] = patch["theme"]
             _set_win_dark_titlebar(self._window, cfg["theme"] == "dark")
-        for b_key in ("strict_audit", "speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
+        for b_key in ("make_obsidian", "make_anki", "strict_audit", "speech", "speech_english_only", "practice", "video", "cloud", "toast", "minimize_to_tray"):
             if b_key in patch:
                 cfg[b_key] = bool(patch[b_key])
+        if not cfg.get("make_obsidian", True) and not cfg.get("make_anki", True):
+            return {"ok": False, "error": "Obsidian 笔记和 Anki 卡片至少需要开启一项"}
         if "autostart" in patch:
             want_auto = bool(patch["autostart"])
             if getattr(sys, "frozen", False):
@@ -1068,6 +1078,8 @@ class Api:
             self.stop_watcher()
             time.sleep(0.5)
             restarted = bool(self.start_watcher().get("ok"))
+        elif _is_watcher_running():
+            study.wake_watcher()
         return {"ok": True, "config": cfg, "restarted": restarted}
 
     def start_watcher(self) -> dict:
@@ -1778,29 +1790,34 @@ class Api:
 
         removed_inbox = self._remove_inbox_source(cfg, item_id, filename, source_url)
 
-        existing_decks = set(study.api("deckNames"))
-        safe_decks = sorted(dk for dk in decks_to_delete if dk in existing_decks and dk.startswith(("AI学习::", "AI错题强化::")))
+        anki_needed = bool(note_tags) or not all(
+            study.get(f).get("anki_skipped", False) for f in sorted(state_dir.glob("[0-9]*.json"))
+        )
+        safe_decks = []
         deleted_notes = 0
-        if note_tags:
-            nids = set()
-            for tg in note_tags:
-                for nid in study.api("findNotes", query=f"tag:{tg}"):
-                    nids.add(nid)
-            if nids:
-                study.api("deleteNotes", notes=sorted(nids))
-                deleted_notes = len(nids)
-        if safe_decks:
-            study.api("deleteDecks", decks=safe_decks, cardsToo=True)
-
-        ankiweb_synced = False
+        ankiweb_synced = not anki_needed
         sync_error = ""
-        if do_sync:
-            try:
-                study.check(cfg)
-                study.api("sync")
-                ankiweb_synced = True
-            except Exception as e:
-                sync_error = str(e)
+        if anki_needed:
+            existing_decks = set(study.api("deckNames"))
+            safe_decks = sorted(dk for dk in decks_to_delete if dk in existing_decks and dk.startswith(("AI学习::", "AI错题强化::")))
+            if note_tags:
+                nids = set()
+                for tg in note_tags:
+                    for nid in study.api("findNotes", query=f"tag:{tg}"):
+                        nids.add(nid)
+                if nids:
+                    study.api("deleteNotes", notes=sorted(nids))
+                    deleted_notes = len(nids)
+            if safe_decks:
+                study.api("deleteDecks", decks=safe_decks, cardsToo=True)
+
+            if do_sync:
+                try:
+                    study.check(cfg)
+                    study.api("sync")
+                    ankiweb_synced = True
+                except Exception as e:
+                    sync_error = str(e)
 
         notes_root = self._notes_dir(cfg)
         removed_obsidian = []
@@ -1836,12 +1853,29 @@ class Api:
             "removed_inbox": removed_inbox,
         }
 
+    def _item_needs_anki(self, item_id: str) -> bool:
+        sdir = study.DB / item_id
+        if not sdir.is_dir():
+            return False
+        files = sorted(sdir.glob("[0-9]*.json"))
+        if not files:
+            return False
+        for f in files:
+            try:
+                d = study.get(f)
+                if d.get("cards") or not d.get("anki_skipped", False):
+                    return True
+            except Exception:
+                return True
+        return False
+
     def delete_item(self, item_id: str) -> dict:
         cfg = self._config()
-        try:
-            study.check(cfg)
-        except Exception as e:
-            return {"ok": False, "error": f"请先打开电脑 Anki 并保持用户 {cfg.get('profile')} 在线，才能同步删除 AnkiWeb：{e}"}
+        if self._item_needs_anki(item_id):
+            try:
+                study.check(cfg)
+            except Exception as e:
+                return {"ok": False, "error": f"请先打开电脑 Anki 并保持用户 {cfg.get('profile')} 在线，才能同步删除 AnkiWeb：{e}"}
         return self._delete_item_core(cfg, item_id, do_sync=True, do_dashboard=True)
 
     def delete_items(self, item_ids: list[str]) -> dict:

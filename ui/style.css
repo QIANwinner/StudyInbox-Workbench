@@ -249,6 +249,39 @@ html, body {
 .btn-danger:hover { background: var(--err-bg); border-color: var(--err); filter: none; }
 .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
 
+/* Prominent Output Target Toggle Bar (Feed Page) */
+.output-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px;
+  box-shadow: var(--shadow);
+}
+.output-bar-label { display: flex; flex-direction: column; gap: 2px; min-width: 170px; }
+.ob-title { font-size: 13.5px; font-weight: 800; color: var(--text); letter-spacing: 0.2px; }
+.ob-sub { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.output-toggles { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; justify-content: flex-end; }
+.out-pill {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 8px 13px; border-radius: 11px; min-width: 232px;
+  border: 1.5px solid var(--border); background: var(--row-bg);
+  cursor: pointer; user-select: none;
+  transition: all 0.16s ease;
+}
+.out-pill:hover { border-color: var(--brand); }
+.out-pill.active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  box-shadow: 0 2px 10px rgba(24, 169, 153, 0.14);
+}
+.out-pill.off {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.out-pill-info { display: flex; flex-direction: column; gap: 2px; }
+.out-pill-title { font-size: 13px; font-weight: 700; color: var(--text); }
+.out-pill.active .out-pill-title { color: var(--brand); }
+.out-pill-sub { font-size: 11px; color: var(--muted); }
+
 /* Cards & Grids */
 .feed-grid { display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr); gap: 14px; margin-bottom: 14px; }
 .card {
@@ -440,7 +473,7 @@ html, body {
 .toggle-row:last-child { border-bottom: none; }
 .toggle-row .t-title { font-size: 13.5px; font-weight: 600; }
 .toggle-row .t-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-.switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+.switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .slider { position: absolute; inset: 0; cursor: pointer; background: var(--switch-off); border-radius: 999px; transition: 0.2s; }
 .slider:before {

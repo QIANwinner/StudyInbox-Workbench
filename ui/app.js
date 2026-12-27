@@ -287,12 +287,17 @@ function renderProgressList() {
     btns.push(`<button class="btn btn-sm" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="promptRegenerateItem(this)" title="保留原始课件/链接，用当前新设置重新制卡">🔄 重做</button>`);
     if (it.source_url) btns.push(`<button class="btn btn-sm" data-url="${encodeURIComponent(it.source_url)}" onclick="openUrlBtn(this)">原文</button>`);
     btns.push(`<button class="btn btn-sm btn-danger" data-id="${encodeURIComponent(it.id)}" data-title="${encodeURIComponent(it.title)}" onclick="promptDeleteItem(this)">删除</button>`);
+    const cardMeta = it.anki_skipped
+      ? "仅生成笔记（已跳过 Anki 卡片）"
+      : (it.obsidian_skipped
+        ? `仅制卡 · Anki 卡片 ${it.cards_done}/${it.cards_total}`
+        : `Anki 卡片 ${it.cards_done}/${it.cards_total}`);
     return `<div class="row ${checked ? 'selected' : ''}">
       <input type="checkbox" class="row-check" data-val="${encodeURIComponent(it.id)}" ${checked ? 'checked' : ''} onchange="toggleSelectOne('progress', this)">
       <div class="row-icon">${KIND_ICON[it.kind] || "📚"}</div>
       <div class="row-main">
         <div class="row-title">${catBadge}${esc(it.title)}</div>
-        <div class="row-sub">${esc(it.filename)} · ${esc(unit)} · Anki 卡片 ${it.cards_done}/${it.cards_total}</div>
+        <div class="row-sub">${esc(it.filename)} · ${esc(unit)} · ${cardMeta}</div>
       </div>
       <div class="row-actions">
         <span class="pill ${cls}">${lbl}</span>
@@ -350,6 +355,9 @@ function renderState(s) {
 
   document.getElementById("navProgressBadge").textContent = s.items.length;
   document.getElementById("navDrillBadge").textContent = s.drills.done;
+
+  // Prominent output switches on Feed page
+  renderOutputToggleBar(s.config.make_obsidian !== false, s.config.make_anki !== false);
 
   // Categories selector on Feed page
   const catSel = document.getElementById("feedCategory");
@@ -470,6 +478,8 @@ function populateSettings(s) {
   document.getElementById("setFallbackProvider").value = s.config.fallback_provider || "";
   document.getElementById("setFallbackModel").value = s.config.fallback_model || "";
 
+  document.getElementById("setMakeObsidian").checked = s.config.make_obsidian !== false;
+  document.getElementById("setMakeAnki").checked = s.config.make_anki !== false;
   document.getElementById("setStrictAudit").checked = s.config.strict_audit !== false;
   document.getElementById("setSpeech").checked = !!s.config.speech;
   const engSel = document.getElementById("setTtsEngine");
@@ -664,6 +674,90 @@ function syncReasoningHint(scope) {
   } else {
     el.hint.style.color = "var(--muted)";
     el.hint.textContent = "支持 o3 / GPT-5 / DeepSeek-R1 / Gemini 2.5+ / Qwen3 等思考模型；非思考模型会自动兼容忽略";
+  }
+}
+
+function renderOutputToggleBar(makeObs, makeAnki) {
+  const obs = !!makeObs;
+  const anki = !!makeAnki;
+  const obsCb = document.getElementById("quickMakeObsidian");
+  const ankiCb = document.getElementById("quickMakeAnki");
+  if (obsCb) obsCb.checked = obs;
+  if (ankiCb) ankiCb.checked = anki;
+  const pObs = document.getElementById("outPillObsidian");
+  const pAnki = document.getElementById("outPillAnki");
+  if (pObs) {
+    pObs.classList.toggle("active", obs);
+    pObs.classList.toggle("off", !obs);
+  }
+  if (pAnki) {
+    pAnki.classList.toggle("active", anki);
+    pAnki.classList.toggle("off", !anki);
+  }
+  const subObs = document.getElementById("outSubObsidian");
+  const subAnki = document.getElementById("outSubAnki");
+  if (subObs) subObs.textContent = obs ? "已开启 · 生成微课讲义与思维导图" : "已关闭 · 不写入 Obsidian 笔记";
+  if (subAnki) subAnki.textContent = anki ? "已开启 · 自动制卡并同步 Anki" : "已关闭 · 不生成卡片，更省额度";
+  const summary = document.getElementById("outputModeSummary");
+  const dropSub = document.getElementById("feedDropSub");
+  if (obs && anki) {
+    if (summary) summary.textContent = "当前模式：Obsidian 笔记 + Anki 卡片（即时生效）";
+    if (dropSub) dropSub.textContent = "自动生成微课讲义、Canvas 导图、Anki 卡片与发音";
+  } else if (obs) {
+    if (summary) summary.textContent = "当前模式：仅生成 Obsidian 笔记与导图（跳过 Anki 制卡）";
+    if (dropSub) dropSub.textContent = "仅生成 Obsidian 微课讲义与 Canvas 思维导图（不制卡）";
+  } else {
+    if (summary) summary.textContent = "当前模式：仅生成 Anki 卡片并同步（跳过 Obsidian 笔记）";
+    if (dropSub) dropSub.textContent = "仅提炼高价值 Anki 卡片并同步（不写 Obsidian 笔记）";
+  }
+}
+
+async function toggleOutputTarget(which, checked) {
+  const obsCb = document.getElementById("quickMakeObsidian");
+  const ankiCb = document.getElementById("quickMakeAnki");
+  let obs = obsCb ? obsCb.checked : true;
+  let anki = ankiCb ? ankiCb.checked : true;
+  if (!obs && !anki) {
+    // Prevent turning both off simultaneously
+    if (which === "obsidian") { obs = true; if (obsCb) obsCb.checked = true; }
+    else { anki = true; if (ankiCb) ankiCb.checked = true; }
+    toast("Obsidian 笔记和 Anki 卡片至少要开启一项", "err");
+    return;
+  }
+  renderOutputToggleBar(obs, anki);
+  const setObs = document.getElementById("setMakeObsidian");
+  const setAnki = document.getElementById("setMakeAnki");
+  if (setObs) setObs.checked = obs;
+  if (setAnki) setAnki.checked = anki;
+  try {
+    const r = await api().save_settings({ make_obsidian: obs, make_anki: anki }, false);
+    if (!r.ok) {
+      toast(r.error || "切换失败", "err");
+      refreshState();
+      return;
+    }
+    if (STATE && STATE.config) {
+      STATE.config.make_obsidian = obs;
+      STATE.config.make_anki = anki;
+    }
+    const msg = (obs && anki)
+      ? "已切换：同时生成 Obsidian 笔记 + Anki 卡片（即时生效）"
+      : (obs ? "已切换：仅生成 Obsidian 笔记与导图（已关闭 Anki 卡片）" : "已切换：仅生成 Anki 卡片（已关闭 Obsidian 笔记）");
+    toast(msg, "ok");
+  } catch (e) {
+    toast("保存开关失败：" + (e.message || e), "err");
+    refreshState();
+  }
+}
+
+function syncSettingsOutputPair(which) {
+  const setObs = document.getElementById("setMakeObsidian");
+  const setAnki = document.getElementById("setMakeAnki");
+  if (!setObs || !setAnki) return;
+  if (!setObs.checked && !setAnki.checked) {
+    if (which === "obsidian") setObs.checked = true;
+    else setAnki.checked = true;
+    toast("Obsidian 笔记和 Anki 卡片至少要开启一项", "err");
   }
 }
 
@@ -1296,6 +1390,8 @@ async function saveSettings() {
       card_density: document.getElementById("setCardDensity").value,
       custom_prompt: document.getElementById("setCustomPrompt").value,
       daily: parseInt(document.getElementById("setDaily").value || "12", 10),
+      make_obsidian: document.getElementById("setMakeObsidian").checked,
+      make_anki: document.getElementById("setMakeAnki").checked,
       strict_audit: document.getElementById("setStrictAudit").checked,
       speech: document.getElementById("setSpeech").checked,
       tts_engine: document.getElementById("setTtsEngine").value,

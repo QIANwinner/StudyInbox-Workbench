@@ -280,12 +280,42 @@
     <div class="content">
       <!-- Page 1: Feed (Compact, Above-the-Fold Queue + Ctrl+V Screenshot + Quick Note) -->
       <section class="page active" id="page-feed">
+        <!-- Prominent Output Target Toggle Bar -->
+        <div class="output-bar" id="outputBar">
+          <div class="output-bar-label">
+            <span class="ob-title">⚡ 输出内容开关</span>
+            <span class="ob-sub" id="outputModeSummary">当前模式：Obsidian 笔记 + Anki 卡片（即时生效）</span>
+          </div>
+          <div class="output-toggles">
+            <label class="out-pill active" id="outPillObsidian" for="quickMakeObsidian">
+              <div class="out-pill-info">
+                <span class="out-pill-title">📝 Obsidian 笔记 &amp; 导图</span>
+                <span class="out-pill-sub" id="outSubObsidian">已开启 · 生成微课讲义与思维导图</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="quickMakeObsidian" checked onchange="toggleOutputTarget('obsidian', this.checked)">
+                <span class="slider"></span>
+              </span>
+            </label>
+            <label class="out-pill active" id="outPillAnki" for="quickMakeAnki">
+              <div class="out-pill-info">
+                <span class="out-pill-title">🃏 Anki 卡片 &amp; 同步</span>
+                <span class="out-pill-sub" id="outSubAnki">已开启 · 自动制卡并同步 Anki</span>
+              </div>
+              <span class="switch">
+                <input type="checkbox" id="quickMakeAnki" checked onchange="toggleOutputTarget('anki', this.checked)">
+                <span class="slider"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
         <div class="feed-grid">
           <div class="card">
             <div class="card-head">
               <div>
                 <h2>拖拽或选择学习资料</h2>
-                <p>自动生成微课讲义、Canvas 导图、Anki 卡片与发音</p>
+                <p id="feedDropSub">自动生成微课讲义、Canvas 导图、Anki 卡片与发音</p>
               </div>
               <div class="cat-inline" title="新投喂的资料将按所选分类自动归档到 Obsidian 子目录与 Anki 多级牌组">
                 <span>🗂️ 归类</span>
@@ -609,7 +639,15 @@
         <!-- Settings Tab 2: Quality & TTS -->
         <div class="settings-pane" id="stab-voice">
           <div class="card">
-            <div class="card-head"><div><h2>制卡严谨度与英文语音合成</h2><p>控制 AI 复核轮数与 Edge 神经语音 / SAPI 发音</p></div></div>
+            <div class="card-head"><div><h2>输出目标、制卡严谨度与英文语音</h2><p>自由开关 Obsidian 笔记与 Anki 卡片输出，控制 AI 复核轮数与语音发音</p></div></div>
+            <div class="toggle-row">
+              <div><div class="t-title">📝 生成 Obsidian 笔记与思维导图</div><div class="t-sub">关闭后仅生成 Anki 卡片，不往 Obsidian 写入新讲义与 Canvas 导图</div></div>
+              <label class="switch"><input type="checkbox" id="setMakeObsidian" checked onchange="syncSettingsOutputPair('obsidian')"><span class="slider"></span></label>
+            </div>
+            <div class="toggle-row">
+              <div><div class="t-title">🃏 生成 Anki 卡片并同步</div><div class="t-sub">关闭后仅生成 Obsidian 笔记与导图，不制卡、不配音、无需打开桌面 Anki（同时更省额度）</div></div>
+              <label class="switch"><input type="checkbox" id="setMakeAnki" checked onchange="syncSettingsOutputPair('anki')"><span class="slider"></span></label>
+            </div>
             <div class="toggle-row">
               <div><div class="t-title">双轮严谨复核（关闭则单轮极速模式）</div><div class="t-sub">重要考试建议开启以防幻觉；普通博客/速览关闭可提速 1 倍、省一半 AI 额度</div></div>
               <label class="switch"><input type="checkbox" id="setStrictAudit" checked><span class="slider"></span></label>
