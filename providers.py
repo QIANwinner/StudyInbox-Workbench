@@ -359,23 +359,42 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
             f"Do NOT call any tool other than read_file on these exact files, do NOT run commands, do NOT modify files.\n"
             f"Images:\n{img_list}\nReturn strictly valid JSON matching the output schema."
         )
+        relaxed_prompt = (
+            f"Use read_file to read {prompt_file.resolve()}, {schema_file.resolve()}, and every image listed below, then follow the instructions in prompt.txt strictly.\n"
+            f"Do NOT call any tool other than read_file on these exact files, do NOT run commands, do NOT modify files.\n"
+            f"Images:\n{img_list}\nOutput ONLY one raw valid JSON object (no markdown code fences, no extra prose) strictly conforming to format.json."
+        )
     else:
         short_prompt = (
             f"Use read_file to read {prompt_file.resolve()}, then follow the instructions in prompt.txt strictly.\n"
             f"Do NOT call any tool other than read_file on prompt.txt, do NOT run commands, do NOT modify files.\n"
             f"Return strictly valid JSON matching the output schema."
         )
+        relaxed_prompt = (
+            f"Use read_file to read {prompt_file.resolve()} and {schema_file.resolve()}, then follow the instructions in prompt.txt strictly.\n"
+            f"Do NOT call any tool other than read_file on prompt.txt and format.json, do NOT run commands, do NOT modify files.\n"
+            f"Output ONLY one raw valid JSON object (no markdown code fences, no extra prose) strictly conforming to format.json."
+        )
     exe = agy_resolver() if agy_resolver else agy_exe()
-    args = [
+    effort = (cfg.get("reasoning_effort") or "").strip().lower()
+    base_args = [
         exe, "--disable-slash-commands", "--model", ai_model, "--output-format", "json",
-        "--json-schema", str(schema_file.resolve()), "--add-dir", str(work.resolve()),
-        "--dangerously-skip-permissions", "--print", short_prompt,
+        "--add-dir", str(work.resolve()), "--dangerously-skip-permissions",
     ]
+    if effort in ("none", "low", "medium", "high"):
+        base_args.extend(["--effort", effort])
+    schema_args = [*base_args, "--json-schema", str(schema_file.resolve()), "--print", short_prompt]
+    # Fallback without --json-schema when Antigravity stream interrupts on huge constrained JSON
+    relaxed_args = [*base_args, "--print", relaxed_prompt]
+
     last_err = ""
+    interrupted_hits = 0
     runner = run_fn or subprocess.run
-    for attempt in range(2):
+    for attempt in range(3):
         if cancel_check and cancel_check():
             raise InterruptedError("SKIP_REQUESTED")
+        use_relaxed = (attempt == 2 and interrupted_hits >= 1)
+        args = relaxed_args if use_relaxed else schema_args
         if cancel_check and runner is _REAL_SUBPROCESS_RUN:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=work, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 1200
@@ -408,19 +427,29 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
         except Exception:
             payload = None
         if isinstance(payload, dict) and payload.get("status") == "SUCCESS":
-            recovered = _try_extract_agy_json(payload, schema_obj, strict_req=False)
+            recovered = _try_extract_agy_json(payload, schema_obj, strict_req=use_relaxed)
             if recovered is not None:
                 return recovered
-        if isinstance(payload, dict) and "interrupted" in str(payload.get("error", "")).lower():
+        is_interrupted = isinstance(payload, dict) and (
+            "interrupted" in str(payload.get("error", "")).lower()
+            or str(payload.get("finished_reason", "")).lower() == "interrupted"
+        )
+        if is_interrupted:
+            interrupted_hits += 1
             recovered = _try_extract_agy_json(payload, schema_obj, strict_req=True)
             if recovered is not None:
                 return recovered
         last_err = (payload.get("error", "") if isinstance(payload, dict) else "") + "\n" + stderr + "\n" + stdout[-2000:]
         if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
             break
-        if attempt == 0:
-            time.sleep(5)
-    msg = "账号额度或速率限制" if re.search(r"usage limit|rate limit|quota|429", last_err, re.I) else "请检查 Antigravity CLI (agy) 登录与联网状态"
+        if attempt < 2 and runner is _REAL_SUBPROCESS_RUN:
+            time.sleep(6 if attempt == 0 else 12)
+    if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
+        msg = "账号额度或速率限制"
+    elif interrupted_hits > 0 or "interrupted" in last_err.lower():
+        msg = "流式生成中途被服务端中断（interrupted），通常因单批输出过长或网络波动引起，稍后会自动断点续传（长视频建议在设置中关闭「双轮严谨复核」切单轮极速模式）"
+    else:
+        msg = "请检查 Antigravity CLI (agy) 登录与联网状态"
     err = RuntimeError("Antigravity (Gemini) 未生成完整结果。" + msg)
     err._detail = last_err  # type: ignore[attr-defined]
     raise err
