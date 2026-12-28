@@ -338,8 +338,26 @@ def _ask_ollama(cfg: dict, work: Path, images: list[Path], text: str, schema_obj
             raise RuntimeError("本地 Ollama 调用失败：" + str(e)[:180]) from e
 
 
+def _agy_sibling_model(ai_model: str) -> str:
+    """Pick an alternate same-quota Antigravity Gemini serving model when the primary stream interrupts."""
+    m = (ai_model or "").strip().lower()
+    if "carbon" in m:
+        return "gemini-4-neon-low" if m.endswith("-low") else "gemini-4-neon-medium"
+    if "neon" in m or m.startswith("gemini"):
+        return "gemini-4-carbon-low" if m.endswith("-low") else "gemini-4-carbon-medium"
+    return ai_model
+
+
+def _sleep_cancelable(seconds: float, cancel_check=None) -> None:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cancel_check and cancel_check():
+            raise InterruptedError("SKIP_REQUESTED")
+        time.sleep(min(0.4, max(0.05, end - time.monotonic())))
+
+
 def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, schema_obj: dict,
-                       put_fn, agy_resolver=None, run_fn=None, cancel_check=None) -> dict:
+                       put_fn, agy_resolver=None, run_fn=None, cancel_check=None, say_fn=None) -> dict:
     provider = (cfg.get("ai_provider") or "agy").lower()
     if provider == "openai":
         return _ask_openai_compat(cfg, work, images, text, schema_obj)
@@ -350,8 +368,14 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
     schema_file = work / "format.json"
     prompt_file = work / "prompt.txt"
     put_fn(schema_file, schema_obj)
-    prompt_file.write_text(text, encoding="utf-8")
+    clean_text = text.replace("\x00", "")
+    prompt_file.write_text(clean_text, encoding="utf-8")
     ai_model = cfg.get("ai_model") or "gemini-4-neon-medium"
+    sibling_model = _agy_sibling_model(ai_model)
+    compact_schema = json.dumps(schema_obj, ensure_ascii=False, separators=(",", ":"))
+
+    # For text-only batches within safe Windows argv size, pass prompt inline to avoid an extra read_file tool turn
+    use_direct = (not images) and len(clean_text) <= 14000
     if images:
         img_list = "\n".join("- " + str((work / im.name).resolve()) for im in images)
         short_prompt = (
@@ -364,6 +388,19 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
             f"Do NOT call any tool other than read_file on these exact files, do NOT run commands, do NOT modify files.\n"
             f"Images:\n{img_list}\nOutput ONLY one raw valid JSON object (no markdown code fences, no extra prose) strictly conforming to format.json."
         )
+    elif use_direct:
+        short_prompt = (
+            "Do NOT call any tools (no read_file, no commands, no file edits). "
+            "Analyze the content below directly and return strictly valid JSON matching the output schema.\n\n"
+            + clean_text
+        )
+        relaxed_prompt = (
+            "Do NOT call any tools (no read_file, no commands, no file edits). "
+            "Output ONLY one raw valid JSON object (no markdown code fences, no extra prose) strictly matching this JSON Schema:\n"
+            + compact_schema
+            + "\n\n"
+            + clean_text
+        )
     else:
         short_prompt = (
             f"Use read_file to read {prompt_file.resolve()}, then follow the instructions in prompt.txt strictly.\n"
@@ -375,26 +412,38 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
             f"Do NOT call any tool other than read_file on prompt.txt and format.json, do NOT run commands, do NOT modify files.\n"
             f"Output ONLY one raw valid JSON object (no markdown code fences, no extra prose) strictly conforming to format.json."
         )
+
     exe = agy_resolver() if agy_resolver else agy_exe()
     effort = (cfg.get("reasoning_effort") or "").strip().lower()
-    base_args = [
-        exe, "--disable-slash-commands", "--model", ai_model, "--output-format", "json",
-        "--add-dir", str(work.resolve()), "--dangerously-skip-permissions",
-    ]
-    if effort in ("none", "low", "medium", "high"):
-        base_args.extend(["--effort", effort])
-    schema_args = [*base_args, "--json-schema", str(schema_file.resolve()), "--print", short_prompt]
-    # Fallback without --json-schema when Antigravity stream interrupts on huge constrained JSON
-    relaxed_args = [*base_args, "--print", relaxed_prompt]
+
+    def _build_args(model_name: str, relaxed: bool) -> list[str]:
+        base = [
+            exe, "--disable-slash-commands", "--model", model_name, "--output-format", "json",
+            "--add-dir", str(work.resolve()), "--dangerously-skip-permissions",
+        ]
+        if effort in ("none", "low", "medium", "high"):
+            base.extend(["--effort", effort])
+        if relaxed:
+            return [*base, "--print", relaxed_prompt]
+        return [*base, "--json-schema", str(schema_file.resolve()), "--print", short_prompt]
 
     last_err = ""
     interrupted_hits = 0
     runner = run_fn or subprocess.run
-    for attempt in range(3):
+    backoffs = (10, 18, 25)
+    for attempt in range(4):
         if cancel_check and cancel_check():
             raise InterruptedError("SKIP_REQUESTED")
-        use_relaxed = (attempt == 2 and interrupted_hits >= 1)
-        args = relaxed_args if use_relaxed else schema_args
+        if attempt >= 2 and interrupted_hits == 0:
+            break
+        use_sibling = (attempt >= 2 and interrupted_hits >= 1 and sibling_model != ai_model)
+        use_relaxed = (attempt == 3 and interrupted_hits >= 1)
+        cur_model = sibling_model if use_sibling else ai_model
+        if attempt == 2 and use_sibling and say_fn:
+            say_fn(f"Antigravity 主节点（{ai_model}）连续流式中断，自动切至同级备用节点（{cur_model}）重试…")
+        elif attempt == 3 and use_relaxed and say_fn:
+            say_fn(f"切换为纯 JSON 直出模式（{cur_model}）再次重试…")
+        args = _build_args(cur_model, use_relaxed)
         if cancel_check and runner is _REAL_SUBPROCESS_RUN:
             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=work, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 1200
@@ -442,12 +491,13 @@ def _dispatch_provider(cfg: dict, work: Path, images: list[Path], text: str, sch
         last_err = (payload.get("error", "") if isinstance(payload, dict) else "") + "\n" + stderr + "\n" + stdout[-2000:]
         if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
             break
-        if attempt < 2 and runner is _REAL_SUBPROCESS_RUN:
-            time.sleep(6 if attempt == 0 else 12)
+        next_will_run = (attempt < 1) or (attempt < 3 and interrupted_hits >= 1)
+        if next_will_run and runner is _REAL_SUBPROCESS_RUN:
+            _sleep_cancelable(backoffs[min(attempt, len(backoffs) - 1)], cancel_check)
     if re.search(r"usage limit|rate limit|quota|429", last_err, re.I):
         msg = "账号额度或速率限制"
     elif interrupted_hits > 0 or "interrupted" in last_err.lower():
-        msg = "流式生成中途被服务端中断（interrupted），通常因单批输出过长或网络波动引起，稍后会自动断点续传（长视频建议在设置中关闭「双轮严谨复核」切单轮极速模式）"
+        msg = "服务端连续流式中断（interrupted），已尝试同级节点切换与纯 JSON 降级，稍后将自动断点续传"
     else:
         msg = "请检查 Antigravity CLI (agy) 登录与联网状态"
     err = RuntimeError("Antigravity (Gemini) 未生成完整结果。" + msg)
@@ -465,7 +515,7 @@ def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, s
     primary_model = (cfg.get("ai_model") or "gemini-4-neon-medium").strip()
 
     try:
-        res = _dispatch_provider(cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check)
+        res = _dispatch_provider(cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check, say_fn=say_fn)
         err_log.unlink(missing_ok=True)
         return res
     except InterruptedError:
@@ -483,7 +533,7 @@ def ask_ai(cfg: dict, db_dir: Path, work: Path, images: list[Path], text: str, s
                 fb_cfg["ai_provider"] = eff_prov
                 fb_cfg["ai_model"] = eff_model
                 try:
-                    res = _dispatch_provider(fb_cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check)
+                    res = _dispatch_provider(fb_cfg, work, images, text, schema_obj, put_fn, agy_resolver, run_fn, cancel_check, say_fn=say_fn)
                     err_log.unlink(missing_ok=True)
                     return res
                 except InterruptedError:
